@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use super::json::{self, Value};
+use crate::json::{self, Value};
 use crate::{Result, lex, preprocess_cli::snapshot::Verified};
 use std::{collections::BTreeSet, fs, io::Write, path::Path};
 

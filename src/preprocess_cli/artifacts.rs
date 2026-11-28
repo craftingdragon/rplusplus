@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use crate::{Result, lex::Span, preprocess as pp};
+use crate::{Result, json::write_string as string, lex::Span, preprocess as pp};
 use std::{
     collections::BTreeSet,
     fmt::Write as _,
@@ -8,22 +8,6 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
-
-fn string(out: &mut String, value: &str) {
-    out.push('"');
-    for c in value.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c <= '\u{1f}' => write!(out, "\\u{:04x}", c as u32).unwrap(),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
 
 fn span(out: &mut String, span: Span) {
     write!(out, "{{\"start\":{},\"end\":{}}}", span.start, span.end).unwrap();

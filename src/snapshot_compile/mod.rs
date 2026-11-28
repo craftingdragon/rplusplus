@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod depfile;
 mod diagnostics;
-mod json;
 
 use crate::{
     Result, ToolFailure,

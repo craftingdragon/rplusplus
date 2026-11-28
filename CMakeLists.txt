@@ -11,10 +11,10 @@ find_program(RPP_RUSTC_EXECUTABLE NAMES rustc REQUIRED)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/RppToolchain.cmake")
 rpp_validate_toolchain()
 set(RPP_DRIVER "${CMAKE_CURRENT_BINARY_DIR}/bin/rpp")
-set(RPP_DRIVER_SOURCES src/main.rs src/lex/mod.rs src/lex/scanner.rs src/lex/unicode.rs
+set(RPP_DRIVER_SOURCES src/main.rs src/compile_args.rs src/lex/mod.rs src/lex/scanner.rs src/lex/unicode.rs
   src/preprocess_cli/mod.rs src/preprocess_cli/artifacts.rs
   src/preprocess_cli/tree.rs src/preprocess_cli/snapshot.rs src/preprocess_cli/sha256.rs src/preprocess_cli/references.rs
-  src/snapshot_compile/mod.rs src/snapshot_compile/depfile.rs src/snapshot_compile/diagnostics.rs src/snapshot_compile/json.rs
+  src/snapshot_compile/mod.rs src/snapshot_compile/depfile.rs src/snapshot_compile/diagnostics.rs src/json.rs
   src/preprocess/mod.rs src/preprocess/engine.rs src/preprocess/expression.rs)
 # A dep-info-only pass gives one stable depfile target across rustc versions.
 # Combined link+dep-info changes target order between supported compilers, which
@@ -40,6 +40,9 @@ install(PROGRAMS "${RPP_DRIVER}" DESTINATION "${CMAKE_INSTALL_BINDIR}")
 find_package(Python3 COMPONENTS Interpreter)
 include(CTest)
 if(BUILD_TESTING)
+  set(RPP_PROJECT_EXPORT_TEST_SOURCES
+    src/project_export/mod.rs src/project_export/arguments.rs src/project_export/codemodel.rs
+    src/project_export/tests.rs)
   add_custom_command(OUTPUT ${_rpp_test_outputs}
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/.rpp-bootstrap/tests"
     COMMAND "${CMAKE_COMMAND}" -E chdir "${CMAKE_CURRENT_BINARY_DIR}/.rpp-bootstrap/tests"
@@ -50,7 +53,8 @@ if(BUILD_TESTING)
     COMMAND "${CMAKE_COMMAND}" -E rename .rpp-bootstrap/tests/rpp-tests bin/rpp-tests
     COMMAND "${CMAKE_COMMAND}" -E rename .rpp-bootstrap/tests/rpp-tests.d rpp-tests.d
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
-    DEPENDS ${RPP_DRIVER_SOURCES} src/lex/tests.rs src/preprocess/tests.rs rpp
+    DEPENDS ${RPP_DRIVER_SOURCES} ${RPP_PROJECT_EXPORT_TEST_SOURCES}
+      src/lex/tests.rs src/preprocess/tests.rs rpp
     DEPFILE "${CMAKE_CURRENT_BINARY_DIR}/rpp-tests.d" VERBATIM)
   add_custom_target(rpp-tests ALL DEPENDS ${_rpp_test_outputs})
   add_test(NAME driver-unit COMMAND "${CMAKE_CURRENT_BINARY_DIR}/bin/rpp-tests")

@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+mod compile_args;
+mod json;
 #[allow(dead_code)]
 mod lex;
 mod preprocess;
 mod preprocess_cli;
+#[cfg(test)]
+mod project_export;
 mod snapshot_compile;
+use compile_args::{CompileArgs, expand_response_files, read_args, take};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -25,17 +30,6 @@ fn run(tool: &str, args: &[String]) -> Result<()> {
     }
     Ok(())
 }
-fn take(args: &mut Vec<String>, flag: &str) -> Result<Option<String>> {
-    if let Some(i) = args.iter().position(|a| a == flag) {
-        args.remove(i);
-        if i == args.len() {
-            return Err(format!("missing value for {flag}").into());
-        }
-        Ok(Some(args.remove(i)))
-    } else {
-        Ok(None)
-    }
-}
 #[cfg(test)]
 fn write_args(path: &Path, args: &[String]) -> Result<()> {
     if let Some(parent) = path.parent() {
@@ -48,13 +42,6 @@ fn write_args(path: &Path, args: &[String]) -> Result<()> {
     }
     fs::write(path, bytes)?;
     Ok(())
-}
-fn read_args(path: &Path) -> Result<Vec<String>> {
-    Ok(fs::read(path)?
-        .split(|b| *b == 0)
-        .filter(|a| !a.is_empty())
-        .map(|a| String::from_utf8(a.to_vec()))
-        .collect::<std::result::Result<_, _>>()?)
 }
 // Store the private compile record as a non-object ar member, so metadata and
 // compiler output have one build-system owner and cannot become separated.
@@ -128,14 +115,7 @@ fn main() {
     }
 }
 fn execute() -> Result<()> {
-    let mut args = Vec::new();
-    for arg in env::args().skip(1) {
-        if let Some(path) = arg.strip_prefix('@') {
-            args.extend(read_args(Path::new(path))?);
-        } else {
-            args.push(arg);
-        }
-    }
+    let mut args = expand_response_files(env::args().skip(1), Path::new(""))?;
     if args.first().is_some_and(|op| op == "preprocess") {
         let status = preprocess_cli::run(&args[1..]);
         if status != 0 {
@@ -230,32 +210,16 @@ fn execute_inner(args: Vec<String>, final_output: Option<&str>) -> Result<()> {
     }
     let output = take(&mut args, "-o")?.ok_or("missing -o")?;
     if op == "compile" {
-        let kind = take(&mut args, "--kind")?.unwrap_or_else(|| "staticlib".into());
-        let entry = take(&mut args, "--entry")?.unwrap_or_else(|| "Rpp".into());
-        let dep = take(&mut args, "--depfile")?.ok_or("missing depfile")?;
-        let edition = take(&mut args, "--edition")?.unwrap_or_else(|| "2024".into());
-        let snapshot_dir = take(&mut args, "--rpp-snapshot")?;
-        let original_entry = take(&mut args, "--rpp-original-entry")?;
-        if original_entry.is_some() && snapshot_dir.is_none() {
-            return Err("--rpp-original-entry requires --rpp-snapshot".into());
-        }
-        let name = take(&mut args, "--name")?.unwrap_or_else(|| "rpp_probe".into());
-        if !["bin", "rlib", "staticlib"].contains(&kind.as_str()) {
-            return Err("unsupported crate type".into());
-        }
-        if args.iter().any(|a| {
-            a.starts_with("--crate-type")
-                || a.starts_with("--emit")
-                || a.starts_with("--crate-name")
-        }) {
-            return Err("driver manages crate type, name and emitted outputs".into());
-        }
-        if args
-            .iter()
-            .any(|a| a.starts_with("--target") || a.starts_with("--sysroot"))
-        {
-            return Err("Rpp supports native builds only; remove --target/--sysroot and select a matching installed rustc".into());
-        }
+        let CompileArgs {
+            kind,
+            entry,
+            depfile: dep,
+            edition,
+            snapshot_dir,
+            original_entry,
+            name,
+            passthrough: mut args,
+        } = CompileArgs::parse(args)?;
         let snapshot = snapshot_dir
             .as_deref()
             .map(|dir| {

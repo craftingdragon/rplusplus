@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! JSON data from rustc's line protocol and the versioned source map.
-use std::collections::BTreeMap;
+//! JSON used by diagnostics, source maps and the CMake File API.
+use std::{collections::BTreeMap, fmt::Write as _};
 
-pub(super) enum Value {
+pub(crate) enum Value {
     Null,
     Bool(bool),
     Number(Option<usize>),
@@ -12,6 +12,13 @@ pub(super) enum Value {
 }
 
 impl Value {
+    pub fn as_text(&self) -> Option<&str> {
+        match self {
+            Self::String(s) => Some(s),
+            _ => None,
+        }
+    }
+
     pub fn get(&self, name: &str) -> Option<&Self> {
         match self {
             Self::Object(fields) => fields.get(name),
@@ -19,10 +26,7 @@ impl Value {
         }
     }
     pub fn text(&self, name: &str) -> Option<&str> {
-        match self.get(name)? {
-            Self::String(s) => Some(s),
-            _ => None,
-        }
+        self.get(name)?.as_text()
     }
     pub fn number(&self, name: &str) -> Option<usize> {
         match self.get(name)? {
@@ -194,9 +198,25 @@ impl Parser<'_> {
     }
 }
 
-pub(super) fn parse(line: &str) -> Option<Value> {
+pub(crate) fn parse(line: &str) -> Option<Value> {
     let mut parser = Parser(line);
     let value = parser.value(0)?;
     parser.ws();
     parser.0.is_empty().then_some(value)
+}
+
+pub(crate) fn write_string(out: &mut String, value: &str) {
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c <= '\u{1f}' => write!(out, "\\u{:04x}", c as u32).unwrap(),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
 }
