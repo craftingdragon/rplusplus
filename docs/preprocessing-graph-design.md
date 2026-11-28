@@ -141,7 +141,7 @@ adapter and emitter are copied into their own fixture. Generated build recipes
 are checked for references to the original repository. No production module,
 compile/link rule, archive metadata policy or public interface changes.
 
-The [versioned summary](baselines/v0.2-m0-custom-graph.json) records all required
+The [versioned summary](https://github.com/craftingdragon/rplusplus/blob/v0.2.0/docs/baselines/v0.2-m0-custom-graph.json) records all required
 deletion cases, both negative controls, timestamp/command observations, versions,
 test-file hashes and four baseline results. Local full reports are
 build-v02-m0/custom-graph-complete.json and

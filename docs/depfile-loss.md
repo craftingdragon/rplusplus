@@ -31,7 +31,7 @@ clean recovery, and traced zero-invocation no-ops. Removing the fix from tempora
 module copies made the permanent test fail on both CMake versions, with stale
 consumer metadata diagnosed by rustc E0460.
 
-[Validation evidence](baselines/depfile-loss-matrix.json) records the clean source
+[Validation evidence](https://github.com/craftingdragon/rplusplus/blob/v0.2.0/docs/baselines/depfile-loss-matrix.json) records the clean source
 revision and exact tool identities. Only `v0.1/depfile-loss` is resolved; unrelated
 release requirements remain in force. Historical reports retain their original
 blocker status.

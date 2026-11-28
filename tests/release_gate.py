@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Offline v0.2 release gate with preinstalled, pinned tool paths."""
+"""Offline release gate with preinstalled, pinned tool paths."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,7 +10,10 @@ import subprocess
 import sys
 import tempfile
 
+sys.dont_write_bytecode = True
+
 from generators import ROOT
+from release_project_gate import checksum as file_checksum, extracted_identity, inventory, run_gates
 
 EXPECTED = {'minimum_cmake': '3.25.0', 'current_cmake': '4.5.1',
             'minimum_rustc': '1.85.0', 'previous_rustc': '1.99.1',
@@ -32,7 +34,11 @@ def main():
     parser.add_argument('--source-manifest', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--jobs', type=int, default=1)
+    parser.add_argument('--offline-tools', type=Path)
+    parser.add_argument('--clangd', type=Path)
     opts = parser.parse_args()
+    if opts.jobs < 1:
+        parser.error('--jobs must be positive')
     opts.output.parent.mkdir(parents=True, exist_ok=True)
     result = {'schema': 1, 'status': 'blocked', 'inventory': {},
               'blockers': ['Validation is incomplete']}
@@ -43,13 +49,17 @@ def main():
         revision, checksum = manifest['revision'], manifest['source_sha256']
         if not (re.fullmatch(r'[0-9a-f]{40,64}', revision) and re.fullmatch(r'[0-9a-f]{64}', checksum)):
             raise ValueError('Invalid candidate identity')
-        if manifest['version'] != '0.2.0' or manifest['source_archive'] != 'rplusplus-0.2.0.tar.gz':
-            raise ValueError('Expected the v0.2.0 source archive')
-        with (opts.source_manifest.parent / manifest['source_archive']).open('rb') as archive:
-            if hashlib.sha256(archive.read()).hexdigest() != checksum:
-                raise ValueError('Source archive checksum does not match the manifest')
-        result.update(revision=revision, source_sha256=checksum)
-    except (OSError, KeyError, TypeError, ValueError) as error:
+        version = manifest['version']
+        if version not in ('0.2.0', '0.3.0') or manifest['source_archive'] != f'rplusplus-{version}.tar.gz':
+            raise ValueError('Expected a supported Rpp release source archive')
+        archive = opts.source_manifest.parent / manifest['source_archive']
+        if file_checksum(archive) != checksum:
+            raise ValueError('Source archive checksum does not match the manifest')
+        result.update(revision=revision, source_sha256=checksum, version=version)
+        if version == '0.3.0':
+            result['verified_extracted_files'] = extracted_identity(archive, revision, version)
+            result['validation_tools'] = inventory(opts.offline_tools, opts.clangd)
+    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as error:
         failures.append(f'Candidate source manifest: {error}')
     paths = {}
     for role, version in EXPECTED.items():
@@ -65,13 +75,14 @@ def main():
             match = re.fullmatch(pattern, actual)
             if not match or match[1] != version:
                 raise ValueError(f'expected stable {version}, found {actual}')
-            entry = {'path': str(path), 'version': actual}
+            entry = {'path': str(path), 'version': actual, 'sha256': file_checksum(path)}
             if cmake:
                 ctest = path.with_name('ctest')
                 identity = subprocess.check_output([ctest, '--version'], text=True, timeout=15).splitlines()[0]
                 if identity != 'ctest version '+version:
                     raise ValueError(f'matching CTest {version} required, found {identity}')
                 entry['ctest'] = identity
+                entry['ctest_sha256'] = file_checksum(ctest)
             else:
                 entry['identity'] = subprocess.check_output([path, '-vV'], text=True, timeout=15)
                 if f'release: {version}' not in entry['identity'].splitlines():
@@ -91,7 +102,7 @@ def main():
                '--exact-release-tests', '--jobs', str(opts.jobs), '--output', str(report_path)]
         for role, path in paths.items():
             cmd.extend(['--cmake' if role.endswith('_cmake') else '--rustc', str(path)])
-        status = subprocess.call(cmd, env=dict(os.environ, RPP_SOURCE_REVISION=revision,
+        status = subprocess.call(cmd, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1", RPP_SOURCE_REVISION=revision,
                                                RPP_SOURCE_SHA256=checksum))
         if report_path.is_file():
             result.update(json.loads(report_path.read_text()))
@@ -101,6 +112,25 @@ def main():
     else:
         result.update(status='failed' if not cases or any(e['status'] == 'failed' for e in cases) else 'blocked',
                       blockers=['Required compatibility matrix did not pass in full'])
+    if version == '0.3.0':
+        evidence = Path(tempfile.mkdtemp(prefix='rpp-v030-evidence-', dir=opts.output.parent)).absolute()
+        try:
+            result['project_gates'] = run_gates(
+                evidence, paths, opts.offline_tools, opts.clangd, str(opts.jobs),
+                dict(os.environ, PYTHONDONTWRITEBYTECODE='1', RPP_SOURCE_REVISION=revision,
+                     RPP_SOURCE_SHA256=checksum))
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            result['status'] = 'failed'
+            result['blockers'].append(f'Project gate harness failed: {error}')
+        for name, gate in result.get('project_gates', {}).items():
+            if gate['status'] != 'passed':
+                if result['status'] != 'failed':
+                    result['status'] = gate['status']
+                result['blockers'].append(f'{name}: {gate["status"]}')
+        result['manual_release_review'] = {
+            'qt_desktop_signoff': 'separate required candidate-specific evidence',
+            'artifact_signatures_and_approval': 'separate required release evidence',
+        }
     record(opts.output, result)
     return int(result['status'] != 'passed')
 

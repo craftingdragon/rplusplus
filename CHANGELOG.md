@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.2.0 — experimental candidate
+## 0.3.0 — experimental candidate
+
+- Export opt-in rust-analyzer projects from evaluated CMake Rust targets with the installed Rpp command, utility target or configure wrapper.
+- Generate independent configuration manifests with exact crate identities, explicit dependency names, effective compiler cfg and toolchain source discovery.
+- Record and replay target-specific compiler environments with `RPP_RUSTC_ENV`.
+- Validate standalone rust-analyzer offline and provide a mixed C++/Rust example for clangd and rust-analyzer.
+
+## 0.2.0 — experimental release
 
 - Add Rust-aware preprocessing with object-like macros, quoted includes, conditional directives and source maps.
 - Mirror explicitly declared crate sources and data for standalone and native CMake builds.

@@ -90,7 +90,7 @@ python3 tests/compare_cargo.py \
 # Repeat without --timing-only for invocation counts.
 ```
 
-- [Uninstrumented timings](baselines/cargo-comparison-timing.json)
-- [Instrumented invocation counts](baselines/cargo-comparison-instrumented.json)
+- [Uninstrumented timings](https://github.com/craftingdragon/rplusplus/blob/v0.2.0/docs/baselines/cargo-comparison-timing.json)
+- [Instrumented invocation counts](https://github.com/craftingdragon/rplusplus/blob/v0.2.0/docs/baselines/cargo-comparison-instrumented.json)
 
 The script generates its local Cargo workspace from the existing fixture in a temporary directory and requires already installed tools. It never downloads dependencies or modifies the checked-in application sources. The source driver and fixture match revision 6043bf3; the comparison harness additionally supplies the Cargo manifests/native linkage declaration and matched codegen-unit option described above.

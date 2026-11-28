@@ -172,7 +172,7 @@ The custom-command gate now proves:
 
 This changes output ownership and scheduling, not preprocessing features or
 mandatory recovery guarantees. See the [graph design and results](preprocessing-graph-design.md)
-and [versioned observations](baselines/v0.2-m0-custom-graph.json).
+and [versioned observations](https://github.com/craftingdragon/rplusplus/blob/v0.2.0/docs/baselines/v0.2-m0-custom-graph.json).
 
 The prototype is test-only Python scaffolding, using the existing Rust driver and
 installed modules. It deliberately copies files and inserts a numeric fixture

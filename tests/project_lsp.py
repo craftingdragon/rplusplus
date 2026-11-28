@@ -147,18 +147,18 @@ def wait_for(check, timeout=60):
         time.sleep(0.16)
 
 
-def validate(session, source, config, library):
+def validate(session, source, config, library, app_text=APP):
     app, dep = source / 'app/main.rs', source / 'dep.rs'
-    session.open(app, APP)
+    session.open(app, app_text)
     session.open(dep, DEP)
 
-    def definition(line, name, path=app, src=APP):
+    def definition(line, name, path=app, src=app_text):
         where = position(path, src, line, name)
         return locations(session.request('textDocument/definition', where))
 
     dependency = wait_for(lambda: definition('let result =', 'answer'))
     assert any(uri.endswith('/dep.rs') for uri, _ in dependency), dependency
-    where = position(app, APP, 'let result =', 'answer', 3)
+    where = position(app, app_text, 'let result =', 'answer', 3)
     def complete():
         result = session.request('textDocument/completion', where)
         items = result['items'] if isinstance(result, dict) else result or []
@@ -188,9 +188,9 @@ def validate(session, source, config, library):
 
     branch = definition('selected(),', 'selected')
     debug_cfg = definition('selected(),', 'assertion_mode')
-    expected = next(i for i, row in enumerate(APP.splitlines())
+    expected = next(i for i, row in enumerate(app_text.splitlines())
                     if f'"{config.lower()} branch"' in row)
-    expected_debug = next(i for i, row in enumerate(APP.splitlines())
+    expected_debug = next(i for i, row in enumerate(app_text.splitlines())
                           if ('not(debug_assertions)' if config == 'Debug'
                               else 'cfg(debug_assertions)') in row)
     assert branch and branch[0][1] == expected, branch
@@ -203,12 +203,12 @@ def validate(session, source, config, library):
         assert result and result['expansion'], result
         return result['expansion']
 
-    assert f'"{config}"' in expand(app, APP, 'let tag = env!', 'env')
-    assert '""' in expand(app, APP, 'let optional =', 'option_env')
+    assert f'"{config}"' in expand(app, app_text, 'let tag = env!', 'env')
+    assert '""' in expand(app, app_text, 'let optional =', 'option_env')
     assert '"dependency value"' in expand(dep, DEP, 'pub fn tag()', 'env')
-    assert '42_u8' in expand(app, APP, 'let expanded', 'value_macro')
+    assert '42_u8' in expand(app, app_text, 'let expanded', 'value_macro')
 
-    changed = APP + '\nmod m2_missing_module;\n'
+    changed = app_text + '\nmod m2_missing_module;\n'
     session.notify('textDocument/didChange', {'textDocument': {'uri': app.as_uri(), 'version': 2},
                                              'contentChanges': [{'text': changed}]})
     end = time.monotonic() + 25

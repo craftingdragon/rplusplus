@@ -293,7 +293,9 @@ def main():
     parser.add_argument('--cmake', action='append', required=True, type=Path)
     parser.add_argument('--rustc', action='append', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--release-v03', action='store_true')
     args = parser.parse_args()
+    cmake_versions = ('3.25.0', '4.5.1' if args.release_v03 else '4.5.0')
     report = {'schema': 1, 'stage': 'M0/custom-output', 'status': 'blocked', 'results': []}
     for rustc in args.rustc:
         for cmake in args.cmake:
@@ -303,7 +305,7 @@ def main():
                 entry['rustc_version'] = run([rustc, '--version']).stdout.strip()
                 entry['cmake_version'] = run([cmake, '--version']).stdout.splitlines()[0]
                 assert entry['rustc_version'].split()[1] in ('1.85.0', '1.100.0')
-                assert entry['cmake_version'].split()[-1] in ('3.25.0', '4.5.0')
+                assert entry['cmake_version'].split()[-1] in cmake_versions
                 with tempfile.TemporaryDirectory(prefix='rpp M0 graph ') as tmp:
                     base = Path(tmp)
                     producer = base/'producer'
@@ -350,7 +352,7 @@ def main():
             print(entry['cmake'], entry['rustc'], entry['status'], entry.get('error', ''), flush=True)
     actual = {(e.get('rustc_version', '').split()[1] if e.get('rustc_version') else '',
         e.get('cmake_version', '').split()[-1] if e.get('cmake_version') else '') for e in report['results']}
-    expected = {(r, c) for r in ('1.85.0', '1.100.0') for c in ('3.25.0', '4.5.0')}
+    expected = {(r, c) for r in ('1.85.0', '1.100.0') for c in cmake_versions}
     report['status'] = ('passed' if actual == expected and
         all(e['status'] == 'passed' for e in report['results']) else
         'failed' if any(e['status'] == 'failed' for e in report['results']) else 'blocked')

@@ -193,7 +193,7 @@ versions and retained its expected Ninja failures/Make recovery. Supplemental
 checks roundtripped all 16 repository Rust files in both editions and compared
 BOM/CRLF/Unicode/tab source columns with stable rustc JSON on both compiler lines.
 
-[Versioned evidence](baselines/v0.2-m1-scanner.json) records tool identities,
+[Versioned evidence](https://github.com/craftingdragon/rplusplus/blob/v0.2.0/docs/baselines/v0.2-m1-scanner.json) records tool identities,
 source hashes, coverage and the explicit lexical boundaries above. This is
 development-milestone evidence; a clean, signed v0.2 candidate will still need
 the later release gates. No tag, publication or M2 work is performed by M1.

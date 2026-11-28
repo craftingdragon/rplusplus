@@ -11,7 +11,7 @@ The advertised **CMake 3.25 minimum is validated at 3.25.0**. All four combinati
 | 4.4.5 | 1.96.0 | passed |
 | 4.4.5 | 1.97.1 | passed |
 
-Each combination covers Ninja, Unix Makefiles and Ninja Multi-Config; Debug/Release; Rust/C++ entry points; diamond dependencies; flag and edition behavior; rebuilds; no-op builds; installation; relocation; and external consumers. Each run uses its selected CMake **and matching CTest**, including nested bootstrap and negative edition tests. A failing Cargo sentinel is first on PATH. [Raw compatibility results](baselines/compatibility.json).
+Each combination covers Ninja, Unix Makefiles and Ninja Multi-Config; Debug/Release; Rust/C++ entry points; diamond dependencies; flag and edition behavior; rebuilds; no-op builds; installation; relocation; and external consumers. Each run uses its selected CMake **and matching CTest**, including nested bootstrap and negative edition tests. A failing Cargo sentinel is first on PATH. [Raw compatibility results](https://github.com/craftingdragon/rplusplus/blob/v0.2.0/docs/baselines/compatibility.json).
 
 CMake 3.25.0 was obtained as the pinned PyPI wheel `cmake-3.25.0-py2.py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl` and extracted under `/tmp`, without changing the system installation. Wheel SHA-256: `9b7fd744a90e4d804ff77ac50d3570009911fbfdad29c59fc93d2a82faaeb371`. The test tools were provisioned explicitly; neither test harness fetches tools or dependencies. Intermediate CMake versions and non-Linux platforms were not tested.
 
@@ -36,7 +36,7 @@ These are small application-build baselines with warm filesystem/toolchain cache
 | C++ main edit | 106.5 | 174.0 | 105.2 |
 | Final no-op | 3.6 | 69.0 | 3.8 |
 
-[Uninstrumented samples](baselines/cmake-3.25.0-rust-1.97.1-timing.json); [instrumented samples](baselines/cmake-3.25.0-rust-1.97.1-instrumented.json).
+[Uninstrumented samples](https://github.com/craftingdragon/rplusplus/blob/v0.2.0/docs/baselines/cmake-3.25.0-rust-1.97.1-timing.json); [instrumented samples](https://github.com/craftingdragon/rplusplus/blob/v0.2.0/docs/baselines/cmake-3.25.0-rust-1.97.1-instrumented.json).
 
 ## CMake 4.4.5: median elapsed milliseconds
 
@@ -49,7 +49,7 @@ These are small application-build baselines with warm filesystem/toolchain cache
 | C++ main edit | 116.5 | 272.9 | 111.6 |
 | Final no-op | 8.3 | 148.6 | 7.9 |
 
-[Uninstrumented samples](baselines/cmake-4.4.5-rust-1.97.1-timing.json); [instrumented samples](baselines/cmake-4.4.5-rust-1.97.1-instrumented.json).
+[Uninstrumented samples](https://github.com/craftingdragon/rplusplus/blob/v0.2.0/docs/baselines/cmake-4.4.5-rust-1.97.1-timing.json); [instrumented samples](https://github.com/craftingdragon/rplusplus/blob/v0.2.0/docs/baselines/cmake-4.4.5-rust-1.97.1-instrumented.json).
 
 ## Invocation counts
 

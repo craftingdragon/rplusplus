@@ -59,7 +59,7 @@ leave a temporary file behind.
 M3 passed all eight CTest gates with CMake 3.25.0, 4.5.0 and 4.5.1, each
 paired with stable Rust 1.85.0 and 1.100.0. The installed command also ran
 from a separate directory with an empty `PATH`.
-[Compatibility evidence](baselines/v0.2-m3-preprocess-cli.json)
+[Compatibility evidence](https://github.com/craftingdragon/rplusplus/blob/v0.2.0/docs/baselines/v0.2-m3-preprocess-cli.json)
 
 ## Declared source trees (v0.2 M4)
 
@@ -127,7 +127,7 @@ M4 passed all nine CTest gates for CMake 3.25.0 and 4.5.0 with stable Rust
 1.85.0 and 1.100.0. The suite compiles the standalone mirror after removing
 access to the original sources and verifies interruption and deletion recovery.
 The M0 graph replay also passed, including its original failure controls.
-[Compatibility evidence](baselines/v0.2-m4-preprocess-tree.json)
+[Compatibility evidence](https://github.com/craftingdragon/rplusplus/blob/v0.2.0/docs/baselines/v0.2-m4-preprocess-tree.json)
 
 ## Compiling a snapshot (v0.2 M5)
 
@@ -183,7 +183,7 @@ M5 passed all ten CTest gates with CMake 3.25.0 and 4.5.0, each paired with
 stable Rust 1.85.0 and 1.100.0. The Ninja fixture verifies separate dependency
 edges and zero-command no-ops. The M0 graph replay preserved the original
 failure controls and verified all 168 required output recoveries.
-[Compatibility evidence](baselines/v0.2-m5-snapshot-compile.json)
+[Compatibility evidence](https://github.com/craftingdragon/rplusplus/blob/v0.2.0/docs/baselines/v0.2-m5-snapshot-compile.json)
 
 ## Native CMake targets (v0.2 M6)
 
@@ -240,7 +240,7 @@ All eleven CTest gates passed with CMake 3.25.0 and 4.5.0, each paired with
 stable Rust 1.85.0 and 1.100.0. The native gate verified 240 generated-output
 deletion recoveries. The M0 replay verified another 168 recoveries and
 preserved both negative controls.
-[Compatibility evidence](baselines/v0.2-m6-preprocess-cmake.json)
+[Compatibility evidence](https://github.com/craftingdragon/rplusplus/blob/v0.2.0/docs/baselines/v0.2-m6-preprocess-cmake.json)
 
 ## Qt Notes example (v0.2 M7)
 
@@ -292,7 +292,7 @@ signoff. [Release procedure](release-procedure.md)
 The three Qt build modes passed on Ninja, Unix Makefiles and Ninja Multi-Config
 in Debug and Release. All eleven CTest gates passed for each pairing of CMake
 3.25.0 and 4.5.0 with stable Rust 1.85.0, 1.99.1 and 1.100.0.
-[Compatibility evidence](baselines/v0.2-m7-qt-notes.json)
+[Compatibility evidence](https://github.com/craftingdragon/rplusplus/blob/v0.2.0/docs/baselines/v0.2-m7-qt-notes.json)
 
 ## Preprocessing language and internal library (v0.2 M2)
 
@@ -508,7 +508,7 @@ builds, dependency loss, failure recovery and installed consumers. Qt/SQLite
 installed validation passes unchanged. Bootstrap changes to preprocessing modules
 rebuild both binaries; preprocessing test-only edits rebuild the test binary.
 
-The [versioned development baseline](baselines/v0.2-m2-preprocessing.json) records
+The [versioned development baseline](https://github.com/craftingdragon/rplusplus/blob/v0.2.0/docs/baselines/v0.2-m2-preprocessing.json) records
 tool identities, CTest results and source hashes. The complete M0 graph matrix is
 also rerun with both negative controls retained. Historical M0/M1 baselines are
 unchanged. This does not substitute for M8's clean signed release-candidate gates;

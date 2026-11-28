@@ -46,7 +46,7 @@ CTEST_PARALLEL_LEVEL=2 python3 tests/compatibility_matrix.py "${matrix[@]}" \
     --output /tmp/rpp-m2-compatibility.json
 
 python3 tests/project_lsp.py --cmake "$cm_current" \
-    --offline-tools /tmp/rpp-v03-m0.TL1WVB/offline-final \
+    --offline-tools /absolute/path/to/offline-tools \
     --output-directory /tmp/rpp-m2-lsp --trace
 ```
 

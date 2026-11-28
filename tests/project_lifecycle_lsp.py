@@ -11,15 +11,17 @@ import traceback
 from project_export import prepare, run
 from project_lsp import RUST, SERVERS, Session, absent_tools, make_root, position, validate, wait_for
 from project_semantics import APP, fixture
+from project_editor_checks import expand_tag, release_fixture, release_checks, reload_checks
 
 
-def project_session(cmake, template, base, version, multi, output):
+def project_session(cmake, template, base, version, multi, output, release=False, single_config="Debug"):
     tool = template / 'tools' / version
     rustc = tool / 'bin/rustc'
     assert absent_tools(tool)
     _, prefix, _, forbidden, env = prepare(base, cmake, rustc)
     source = base / 'source Ω'
     fixture(source)
+    app_text = release_fixture(source) if release else APP
     # Exercise an in-workspace build under the broad root of a real crate.
     build = source / 'app' / 'build tree'
     build.mkdir()
@@ -37,7 +39,7 @@ endif()
     separate.symlink_to(library)
     config_args = (['-G', 'Ninja Multi-Config', '-DCMAKE_CONFIGURATION_TYPES=Debug;Release',
                     f'-DRPP_RUST_ANALYZER_SYSROOT_SRC={separate}'] if multi
-                   else ['-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Debug'])
+                   else ['-G', 'Ninja', f'-DCMAKE_BUILD_TYPE={single_config}'])
     standalone = [prefix / 'bin/rpp', 'rust-project', '--build-dir', build]
     wrapper = [*standalone, '--configure', '--', cmake, '-S', source, *config_args,
                f'-DMODULES={prefix / "share/rplusplus/cmake"}',
@@ -50,7 +52,7 @@ endif()
     assert absent_tools(root) and absent_tools(source)
     expected_library = separate if multi else library
     result = []
-    for config in (('Debug', 'Release') if multi else ('Debug',)):
+    for config in (('Debug', 'Release') if multi else (single_config,)):
         manifest = build / config / 'rust-project.json' if multi else build / 'rust-project.json'
         for tag, pinned in SERVERS.items():
             case = dict(server=pinned, rust=version, config=config, multi=multi)
@@ -67,7 +69,8 @@ exec chroot "$1" "$5"
                      'RUSTC': str(rustc), 'LANG': 'C.UTF-8',
                      'LD_LIBRARY_PATH': f'{tool}/lib:/usr/lib',
                      'RA_LOG': 'rust_analyzer::reload=debug,project_model=debug'}
-            run([*wrapper, '-DM3_RELOADED=OFF'], env)
+            run([*wrapper, '-DM3_RELOADED=OFF', '-DM4_CHANGED=OFF'] if release
+                else [*wrapper, '-DM3_RELOADED=OFF'], env)
             run([cmake, '--build', build, '--target', 'rpp-rust-project'], env)
             graph = json.loads(manifest.read_text())
             assert graph['sysroot_src'] == str(expected_library)
@@ -79,20 +82,14 @@ exec chroot "$1" "$5"
             session = Session(command, source, manifest, clean, log)
             try:
                 assert pinned in session.initialize()
-                case.update(validate(session, source, config, expected_library))
-                # Change the manifest while the same LSP process has an open buffer.
-                run([*wrapper, '-DM3_RELOADED=ON'], env)
-                updated = json.loads(manifest.read_text())
-                app = next(krate for krate in updated['crates'] if krate['display_name'] == 'app')
-                assert app['env']['BUILD_TAG'] == f'reloaded-{config}'
-                session.request('rust-analyzer/reloadWorkspace', None)
-
-                def reloaded():
-                    request = position(source / 'app/main.rs', APP, 'let tag = env!', 'env')
-                    response = session.request('rust-analyzer/expandMacro', request)
-                    return response and f'"reloaded-{config}"' in response['expansion']
-
-                wait_for(reloaded)
+                case.update(validate(session, source, config, expected_library, app_text))
+                if release:
+                    case.update(release_checks(session, source, app_text))
+                    case.update(reload_checks(session, source, config, manifest, wrapper, env, app_text))
+                else:
+                    run([*wrapper, '-DM3_RELOADED=ON'], env)
+                    session.request('rust-analyzer/reloadWorkspace', None)
+                    wait_for(lambda: expand_tag(session, source, app_text, f'reloaded-{config}'))
                 case.update(status='passed', reload=True)
             except Exception as error:
                 case.update(status='failed', error=repr(error), traceback=traceback.format_exc())
@@ -123,6 +120,7 @@ def main():
     parser.add_argument('--cmake', type=Path, required=True)
     parser.add_argument('--offline-tools', type=Path, required=True)
     parser.add_argument('--output-directory', type=Path, required=True)
+    parser.add_argument('--release', action='store_true', help='require extended semantic and refresh checks')
     args = parser.parse_args()
     template = args.offline_tools.absolute()
     output = args.output_directory.absolute()
@@ -139,12 +137,13 @@ def main():
         return 1
     results = []
     for version in RUST:
-        for multi in (False, True):
+        layouts = ((False, "Debug"), (False, "Release"), (True, "Debug")) if args.release else ((False, "Debug"), (True, "Debug"))
+        for multi, single in layouts:
             try:
                 with tempfile.TemporaryDirectory(prefix='rpp M3 lsp ') as tmp:
-                    results.extend(project_session(args.cmake, template, Path(tmp), version, multi, output))
+                    results.extend(project_session(args.cmake, template, Path(tmp), version, multi, output, args.release, single))
             except Exception as error:
-                results.append(dict(rust=version, multi=multi, status='failed',
+                results.append(dict(rust=version, multi=multi, config=single, status='failed',
                                     error=repr(error), traceback=traceback.format_exc()))
             report.write_text(json.dumps(results, indent=2) + '\n')
     return int(any(case['status'] != 'passed' for case in results))

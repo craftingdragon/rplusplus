@@ -10,6 +10,9 @@ license=('GPL-3.0-or-later')
 # rustup provides unversioned rust. CMake checks the selected rustc version.
 depends=('rust' 'cmake>=3.25' 'gcc-libs')
 makedepends=('ninja' 'python')
+optdepends=('rust-analyzer: Rust IDE analysis'
+            'rust-src: matching Rust library sources for IDE navigation'
+            'clang: clangd for C and C++ IDE analysis')
 # Mixed Rust/C++ links need regular C++ objects, not GCC LTO bytecode.
 options=('!lto')
 source=("rplusplus-${pkgver}.tar.gz")
