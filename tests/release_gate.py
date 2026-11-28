@@ -62,7 +62,7 @@ def main():
     except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as error:
         failures.append(f'Candidate source manifest: {error}')
     paths = {}
-    for role, version in EXPECTED.items():
+    for role, required_version in EXPECTED.items():
         path = getattr(opts, role)
         paths[role] = path
         try:
@@ -73,19 +73,19 @@ def main():
             cmake = role.endswith('_cmake')
             pattern = r'cmake version (\S+)' if cmake else r'rustc (\S+)(?: .*)?'
             match = re.fullmatch(pattern, actual)
-            if not match or match[1] != version:
-                raise ValueError(f'expected stable {version}, found {actual}')
+            if not match or match[1] != required_version:
+                raise ValueError(f'expected stable {required_version}, found {actual}')
             entry = {'path': str(path), 'version': actual, 'sha256': file_checksum(path)}
             if cmake:
                 ctest = path.with_name('ctest')
                 identity = subprocess.check_output([ctest, '--version'], text=True, timeout=15).splitlines()[0]
-                if identity != 'ctest version '+version:
-                    raise ValueError(f'matching CTest {version} required, found {identity}')
+                if identity != 'ctest version '+required_version:
+                    raise ValueError(f'matching CTest {required_version} required, found {identity}')
                 entry['ctest'] = identity
                 entry['ctest_sha256'] = file_checksum(ctest)
             else:
                 entry['identity'] = subprocess.check_output([path, '-vV'], text=True, timeout=15)
-                if f'release: {version}' not in entry['identity'].splitlines():
+                if f'release: {required_version}' not in entry['identity'].splitlines():
                     raise ValueError('rustc identity does not match stable release')
             result['inventory'][role] = entry
         except (OSError, ValueError, IndexError, subprocess.SubprocessError) as error:
