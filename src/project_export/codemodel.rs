@@ -50,17 +50,31 @@ pub(crate) struct Unit {
 pub(super) struct Reply {
     build: PathBuf,
     directory: PathBuf,
+    index_path: PathBuf,
+    index_data: String,
     index: Value,
+}
+
+pub(super) struct Generation {
+    pub configurations: Vec<String>,
+    pub multi: bool,
+    pub sysroot_src: Option<PathBuf>,
+    epoch: String,
 }
 
 impl Reply {
     pub(super) fn open(build: &Path) -> Result<Self> {
         let build = build.canonicalize()?;
         let directory = build.join(".cmake/api/v1/reply");
-        let index = read_json(&latest_index(&directory)?)?;
+        let index_path = latest_index(&directory)?;
+        let index_data = fs::read_to_string(&index_path)?;
+        let index = json::parse(&index_data)
+            .ok_or_else(|| format!("invalid File API JSON in {}", index_path.display()))?;
         Ok(Self {
             build,
             directory,
+            index_path,
+            index_data,
             index,
         })
     }
@@ -87,23 +101,123 @@ impl Reply {
 
     pub(super) fn compiler(&self) -> Result<(PathBuf, String)> {
         let cache = self.object("cache", 2)?;
-        let entries = array(&cache, "entries")?;
-        let get = |name: &str| {
-            let mut found = entries
-                .iter()
-                .filter(|entry| entry.text("name") == Some(name));
-            let entry = found.next().ok_or_else(|| format!(
-                "missing {name} in File API cache; configure again with the matching installed Rpp modules"
-            ))?;
-            if found.next().is_some() || entry.text("type") != Some("INTERNAL") {
-                return Err(format!("invalid File API cache entry for {name}").into());
-            }
-            text(entry, "value")
-        };
         Ok((
-            PathBuf::from(get("RPP_RULE_RUSTC")?),
-            get("RPP_TOOLCHAIN_HASH")?.into(),
+            PathBuf::from(cache_entry(&cache, "RPP_RULE_RUSTC")?),
+            cache_entry(&cache, "RPP_TOOLCHAIN_HASH")?.into(),
         ))
+    }
+
+    pub(super) fn generation(&self) -> Result<Generation> {
+        let cache = self.object("cache", 2)?;
+        let epoch = cache_entry(&cache, "RPP_PROJECT_GENERATION")?;
+        if epoch == "disabled" {
+            return Err(
+                "Rpp project export is disabled; configure with -DRPP_EXPORT_RUST_PROJECT=ON"
+                    .into(),
+            );
+        }
+        if epoch.len() != 32 || !epoch.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("invalid Rpp generation identity; rerun CMake".into());
+        }
+        self.require_current(epoch)?;
+        let generator = field(field(&self.index, "cmake")?, "generator")?;
+        let name = text(generator, "name")?;
+        Generator::parse(name)?;
+        if cache_entry(&cache, "CMAKE_GENERATOR")? != name {
+            return Err("File API generator and cache disagree; rerun CMake".into());
+        }
+        let multi = name == "Ninja Multi-Config";
+        if generator.yes("multiConfig") != multi {
+            return Err("File API generator configuration kind disagrees; rerun CMake".into());
+        }
+        let codemodel = self.object("codemodel", 2)?;
+        let paths = field(&codemodel, "paths")?;
+        let source = Path::new(text(paths, "source")?);
+        let recorded_build = Path::new(text(paths, "build")?);
+        let actual_source = source.canonicalize()?;
+        if actual_source == self.build {
+            return Err("Rpp project export requires an out-of-source build directory".into());
+        }
+        for (path, name, expected) in [
+            (source, "CMAKE_HOME_DIRECTORY", actual_source),
+            (recorded_build, "CMAKE_CACHEFILE_DIR", self.build.clone()),
+        ] {
+            let cached = Path::new(cache_entry(&cache, name)?);
+            if !path.is_absolute()
+                || !cached.is_absolute()
+                || path.canonicalize()? != expected
+                || cached.canonicalize()? != expected
+            {
+                return Err(format!("File API paths disagree with {name}; rerun CMake").into());
+            }
+        }
+        let mut configurations = Vec::new();
+        let marker = format!("CMakeFiles/rpp-project-{epoch}");
+        let expected_markers = [self.build.join(&marker), recorded_build.join(&marker)];
+        for config in array(&codemodel, "configurations")? {
+            configurations.push(text(config, "name")?.to_owned());
+            let refs: Vec<_> = array(config, "targets")?
+                .iter()
+                .filter(|target| target.text("name") == Some("rpp-rust-project"))
+                .collect();
+            let [target_ref] = refs.as_slice() else {
+                return Err("File API generation is missing its Rpp export target; rerun CMake with export enabled".into());
+            };
+            let target = read_reply(&self.directory, target_ref)?;
+            let markers = array(&target, "sources")?
+                .iter()
+                .filter_map(|file| file.text("path"));
+            if text(&target, "id")? != text(target_ref, "id")?
+                || text(&target, "type")? != "UTILITY"
+                || !markers
+                    .into_iter()
+                    .any(|file| expected_markers.contains(&source.join(file)))
+            {
+                return Err(
+                    "Rpp codemodel generation identity does not match the cache; rerun CMake"
+                        .into(),
+                );
+            }
+        }
+        let configured = cache_entry(&cache, "RPP_PROJECT_CONFIGURATIONS")?;
+        let expected: BTreeSet<_> = if multi {
+            configured
+                .split(';')
+                .filter(|config| !config.is_empty())
+                .collect()
+        } else {
+            BTreeSet::from([configured])
+        };
+        let actual: BTreeSet<_> = configurations.iter().map(String::as_str).collect();
+        if actual != expected || actual.is_empty() || actual.len() != configurations.len() {
+            return Err("File API configurations disagree with the Rpp cache; rerun CMake".into());
+        }
+        let override_path = cache_entry(&cache, "RPP_PROJECT_SYSROOT_SRC")?;
+        Ok(Generation {
+            configurations,
+            multi,
+            sysroot_src: (!override_path.is_empty()).then(|| PathBuf::from(override_path)),
+            epoch: epoch.into(),
+        })
+    }
+
+    fn require_current(&self, epoch: &str) -> Result<()> {
+        let check = || -> Result<bool> {
+            Ok(
+                fs::read_to_string(self.build.join("CMakeFiles/rpp-project-attempt"))?
+                    == format!("{epoch}\n")
+                    && latest_index(&self.directory)? == self.index_path
+                    && fs::read_to_string(&self.index_path)? == self.index_data,
+            )
+        };
+        if !matches!(check(), Ok(true)) {
+            return Err("CMake generation changed or did not complete; rerun CMake successfully and retry the Rpp export".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn recheck(&self, generation: &Generation) -> Result<()> {
+        self.require_current(&generation.epoch)
     }
 
     pub(super) fn units(&self, config: &str) -> Result<Vec<Unit>> {
@@ -153,6 +267,19 @@ impl Reply {
         }
         Ok(units)
     }
+}
+
+fn cache_entry<'a>(cache: &'a Value, name: &str) -> Result<&'a str> {
+    let mut found = array(cache, "entries")?
+        .iter()
+        .filter(|entry| entry.text("name") == Some(name));
+    let entry = found.next().ok_or_else(|| format!(
+        "missing {name} in File API cache; configure with the matching installed Rpp modules and -DRPP_EXPORT_RUST_PROJECT=ON"
+    ))?;
+    if found.next().is_some() || entry.text("type") != Some("INTERNAL") {
+        return Err(format!("invalid File API cache entry for {name}").into());
+    }
+    text(entry, "value")
 }
 
 fn read_target(
@@ -229,22 +356,36 @@ fn read_reply(directory: &Path, reference: &Value) -> Result<Value> {
 }
 
 fn latest_index(directory: &Path) -> Result<PathBuf> {
-    let mut latest = None::<PathBuf>;
+    let mut latest = None::<(String, bool, PathBuf)>;
     for entry in fs::read_dir(directory).map_err(|e| format!("{}: {e}", directory.display()))? {
         let entry = entry?;
         let name = entry.file_name();
-        if name
-            .to_str()
-            .is_some_and(|n| n.starts_with("index-") && n.ends_with(".json"))
-            && entry.file_type()?.is_file()
+        let Some(name) = name.to_str().filter(|name| name.ends_with(".json")) else {
+            continue;
+        };
+        let (suffix, failed) = if let Some(suffix) = name.strip_prefix("index-") {
+            (suffix, false)
+        } else if let Some(suffix) = name.strip_prefix("error-") {
+            (suffix, true)
+        } else {
+            continue;
+        };
+        if entry.file_type()?.is_file()
+            && latest
+                .as_ref()
+                .is_none_or(|(key, was_failed, _)| (suffix, failed) > (key, *was_failed))
         {
-            let path = entry.path();
-            if latest.as_ref().is_none_or(|previous| path > *previous) {
-                latest = Some(path);
-            }
+            latest = Some((suffix.into(), failed, entry.path()));
         }
     }
-    latest.ok_or_else(|| format!("no File API reply index in {}", directory.display()).into())
+    match latest {
+        Some((_, false, path)) => Ok(path),
+        Some((_, true, path)) => Err(format!(
+            "the current CMake File API generation failed ({}); fix the configuration and rerun CMake",
+            path.display()
+        ).into()),
+        None => Err(format!("no File API reply index in {}", directory.display()).into()),
+    }
 }
 
 fn read_json(path: &Path) -> Result<Value> {

@@ -43,6 +43,9 @@ offline. See the [release validation procedure](docs/release-procedure.md)
 for the exact candidate tool inventory and [Qt Notes instructions](docs/preprocessing.md#qt-notes-example-v02-m7)
 for the optional SQLite-backed count.
 
+The opt-in [rust-analyzer project export](docs/rust-project.md) gives
+editors a Cargo-free project model from the same CMake configuration.
+
 ## Direction
 
 Build the driver itself through CMake and rustc; preserve upstream Rust safety checking; support optional Rust-aware C-style preprocessing, explicit local dependencies, system libraries, and audited C ABI bridges. Keep interop and compiler backends separate for future CXX and deeper C++ integration. Linux comes first, with portable process, path, and platform-policy layers.

@@ -4,7 +4,7 @@ mod toolchain;
 
 pub(crate) use toolchain::Compiler;
 
-use super::{NormalizedUnit, Project, codemodel::Reply};
+use super::{NormalizedUnit, Project, codemodel::Reply, publication::DIRECTORY};
 use crate::{Result, compile_args::replay_kind, json::write_string};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -24,6 +24,7 @@ pub(crate) struct SemanticRun {
 struct CrateSettings {
     cfg: cfg::Set,
     include_dirs: Option<BTreeSet<PathBuf>>,
+    exclude_dirs: BTreeSet<PathBuf>,
 }
 
 #[derive(Eq, Ord, PartialEq, PartialOrd)]
@@ -102,7 +103,7 @@ fn check_cfg(initial: &cfg::Set, replay: Option<&cfg::Set>, baseline: &cfg::Set)
     Ok(())
 }
 
-fn source_coverage(unit: &NormalizedUnit) -> Result<Option<BTreeSet<PathBuf>>> {
+fn source_coverage(unit: &NormalizedUnit) -> Result<BTreeSet<PathBuf>> {
     let parent = unit
         .input
         .root
@@ -110,7 +111,7 @@ fn source_coverage(unit: &NormalizedUnit) -> Result<Option<BTreeSet<PathBuf>>> {
         .ok_or("Rust crate root has no directory")?;
     let mut dirs = BTreeSet::from([parent.to_path_buf()]);
     for source in &unit.input.declared_rust_sources {
-        if let Some(dir) = source.parent().filter(|dir| !covered_by(dir, parent)) {
+        if let Some(dir) = source.parent() {
             dirs.insert(dir.to_path_buf());
         }
     }
@@ -130,11 +131,9 @@ fn source_coverage(unit: &NormalizedUnit) -> Result<Option<BTreeSet<PathBuf>>> {
         if path.exists() && !path.is_dir() {
             return Err("declared OUT_DIR exists but is not a directory".into());
         }
-        if !covered_by(path, parent) {
-            dirs.insert(path.to_path_buf());
-        }
+        dirs.insert(path.to_path_buf());
     }
-    Ok((dirs.len() > 1).then_some(dirs))
+    Ok(dirs)
 }
 
 fn covered_by(path: &Path, parent: &Path) -> bool {
@@ -156,15 +155,25 @@ fn covered_by(path: &Path, parent: &Path) -> bool {
 }
 
 impl SemanticRun {
+    #[allow(dead_code)] // Private differential test entry point.
     pub(crate) fn read(
         build: &Path,
         config: &str,
         override_sources: Option<&Path>,
     ) -> Result<(Project, Self)> {
         let reply = Reply::open(build)?;
+        Self::from_reply(&reply, build, config, override_sources)
+    }
+
+    pub(super) fn from_reply(
+        reply: &Reply,
+        build: &Path,
+        config: &str,
+        override_sources: Option<&Path>,
+    ) -> Result<(Project, Self)> {
         let project = Project::from_units(reply.units(config)?)
             .map_err(|error| format!("CMake configuration {config}: {error}"))?;
-        let semantic = Self::inspect(&project, &reply, build, config, override_sources)?;
+        let semantic = Self::inspect(&project, reply, build, config, override_sources)?;
         Ok((project, semantic))
     }
 
@@ -253,7 +262,21 @@ impl SemanticRun {
             cfg_queries: run.cfg_queries,
             hits: 0,
         };
-        for (krate, flags) in project.crates.iter().zip(&inputs) {
+        let coverage = project
+            .crates
+            .iter()
+            .map(|krate| {
+                let unit = &project.units[krate.unit];
+                source_coverage(unit).map_err(|error| crate_error(unit, config, error))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let crate_roots: BTreeSet<_> = project
+            .crates
+            .iter()
+            .filter_map(|krate| project.units[krate.unit].input.root.parent())
+            .collect();
+        let exclusions = build_exclusions(&cwd, &coverage);
+        for ((krate, flags), mut dirs) in project.crates.iter().zip(&inputs).zip(coverage) {
             let unit = &project.units[krate.unit];
             let key = |kind| Query {
                 cwd: &unit.input.cwd,
@@ -268,9 +291,24 @@ impl SemanticRun {
                     .map(|kind| queries.cfg(key(kind)))
                     .transpose()?;
                 check_cfg(&actual, replay, &baseline)?;
+                let parent = unit.input.root.parent().expect("checked crate root parent");
+                let exclude_dirs: BTreeSet<_> = exclusions
+                    .iter()
+                    .filter(|path| dirs.iter().any(|dir| covered_by(path, dir)))
+                    .cloned()
+                    .collect();
+                dirs.retain(|dir| {
+                    dir == parent || !covered_by(dir, parent)
+                        // rust-analyzer partitions files by the closest source
+                        // root. A nested configured crate could otherwise take
+                        // a declared OUT_DIR or module away from its owner.
+                        || dir.ancestors().take_while(|dir| *dir != parent)
+                            .any(|dir| crate_roots.contains(dir))
+                });
                 Ok(CrateSettings {
                     cfg: actual,
-                    include_dirs: source_coverage(unit)?,
+                    include_dirs: (dirs.len() > 1 || !exclude_dirs.is_empty()).then_some(dirs),
+                    exclude_dirs,
                 })
             })();
             run.cfgs
@@ -339,10 +377,34 @@ impl SemanticRun {
                 }
                 write_path(out, dir)?;
             }
-            out.push_str("],\"exclude_dirs\":[]}");
+            out.push_str("],\"exclude_dirs\":[");
+            for (i, dir) in settings.exclude_dirs.iter().enumerate() {
+                if i != 0 {
+                    out.push(',');
+                }
+                write_path(out, dir)?;
+            }
+            out.push_str("]}");
         }
         Ok(())
     }
+}
+
+fn build_exclusions(build: &Path, coverage: &[BTreeSet<PathBuf>]) -> Vec<PathBuf> {
+    // An overlapping root in another crate can also require generated sources.
+    let contains_sources = |path: &Path| {
+        coverage.iter().flatten().any(|dir| {
+            covered_by(dir, path) || dir.canonicalize().is_ok_and(|dir| covered_by(&dir, path))
+        })
+    };
+    if !contains_sources(build) {
+        return vec![build.to_path_buf()];
+    }
+    ["CMakeFiles", ".cmake", DIRECTORY]
+        .iter()
+        .map(|dir| build.join(dir))
+        .filter(|path| !contains_sources(path))
+        .collect()
 }
 
 fn write_path(out: &mut String, path: &Path) -> Result<()> {

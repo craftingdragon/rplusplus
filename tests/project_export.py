@@ -24,7 +24,7 @@ def run(args, env=None):
     return result.stdout
 
 
-def prepare(work, cmake, rustc):
+def prepare(work, cmake, rustc, *, producer=ROOT):
     # Any attempt by the producer, consumer or probe to use either tool is fatal.
     tools = work / 'capture'
     tools.mkdir()
@@ -62,7 +62,7 @@ os.execv(real, [real, *argv])
                RPP_EXPORT_FORBIDDEN=str(forbidden), RPP_EXPORT_REAL_RUSTC=str(rustc),
                RPP_EXPORT_REAL_RPP=str(relocated / 'bin/rpp'),
                RPP_EXPORT_RECORD_RUSTC=str(tools / 'record-rustc'))
-    run([cmake, '-S', ROOT, '-B', build, '-G', 'Ninja',
+    run([cmake, '-S', producer, '-B', build, '-G', 'Ninja',
          '-DBUILD_TESTING=OFF', f'-DRPP_RUSTC_EXECUTABLE={rustc}'], env)
     run([cmake, '--build', build], env)
     run([cmake, '--install', build, '--prefix', prefix], env)

@@ -10,7 +10,9 @@ pub(super) type Env = BTreeMap<String, String>;
 
 pub(crate) struct Compiler {
     pub path: PathBuf,
+    #[allow(dead_code)] // Private probe instrumentation.
     pub version: String,
+    #[allow(dead_code)] // Private probe instrumentation.
     pub commit: String,
     pub host: String,
     pub sysroot: PathBuf,

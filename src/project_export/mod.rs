@@ -2,8 +2,8 @@
 //! Builds an analysis graph from the native Rpp compilation units.
 mod arguments;
 mod codemodel;
-// The semantic entry point is consumed by the private probe until M3.
-#[cfg_attr(test, allow(dead_code))]
+pub(crate) mod command;
+mod publication;
 mod semantics;
 #[cfg(test)]
 mod tests;
@@ -22,6 +22,7 @@ use std::{
 pub(crate) struct NormalizedUnit {
     pub input: Unit,
     pub compile: CompileArgs,
+    #[cfg_attr(not(test), allow(dead_code))] // Private probe instrumentation.
     pub rlib: Option<PathBuf>,
 }
 
@@ -36,12 +37,14 @@ struct Crate {
 }
 
 pub(crate) struct Project {
+    #[cfg_attr(not(test), allow(dead_code))] // Also inspected by the private probe.
     pub units: Vec<NormalizedUnit>,
     pub exclusions: Vec<Exclusion>,
     crates: Vec<Crate>,
 }
 
 impl Project {
+    #[allow(dead_code)] // Structural-only entry point for the private probe.
     pub(crate) fn read(build: &Path, configuration: &str) -> Result<Self> {
         Self::from_units(codemodel::Reply::open(build)?.units(configuration)?)
             .map_err(|error| format!("CMake configuration {configuration}: {error}").into())
@@ -150,6 +153,7 @@ impl Project {
 
     // M1 emits the structural schema only. Compiler cfg, environment and
     // sysroot information need their own fidelity gate before publication.
+    #[allow(dead_code)] // Structural graph tests.
     pub(crate) fn json(&self) -> Result<String> {
         self.json_with(None)
     }

@@ -6,7 +6,6 @@ mod json;
 mod lex;
 mod preprocess;
 mod preprocess_cli;
-#[cfg(test)]
 mod project_export;
 #[path = "preprocess_cli/sha256.rs"]
 mod sha256;
@@ -131,7 +130,17 @@ fn main() {
     }
 }
 fn execute() -> Result<()> {
-    let mut args = expand_response_files(env::args().skip(1), Path::new(""))?;
+    let mut raw = env::args().skip(1).peekable();
+    // The wrapper passes CMake argv literally, including arguments starting with @.
+    if raw.peek().is_some_and(|op| op == "rust-project") {
+        let status = project_export::command::run(&raw.skip(1).collect::<Vec<_>>())?;
+        return if status == 0 {
+            Ok(())
+        } else {
+            Err(Box::new(ToolFailure(status, true)))
+        };
+    }
+    let mut args = expand_response_files(raw, Path::new(""))?;
     if args.first().is_some_and(|op| op == "preprocess") {
         let status = preprocess_cli::run(&args[1..]);
         if status != 0 {
