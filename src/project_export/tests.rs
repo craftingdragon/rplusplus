@@ -30,6 +30,7 @@ impl Work {
             cwd: self.0.clone(),
             root: self.0.join("root Ω.rs"),
             flags,
+            declared_rust_sources: Vec::new(),
             artifacts: artifact.into_iter().map(|path| self.0.join(path)).collect(),
         }
     }

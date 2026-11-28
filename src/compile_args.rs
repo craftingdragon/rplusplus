@@ -10,6 +10,15 @@ use std::{
 pub(crate) const MAX_ENV_ENTRIES: usize = 1024;
 const MAX_ENV_BYTES: usize = 1024 * 1024;
 
+pub(crate) fn replay_kind(kind: &str, entry: &str) -> Option<&'static str> {
+    match kind {
+        "rlib" => None,
+        "staticlib" => Some("staticlib"),
+        _ if entry == "CXX" => Some("staticlib"),
+        _ => Some("bin"),
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct RustcEnvironment(BTreeMap<String, String>);
 

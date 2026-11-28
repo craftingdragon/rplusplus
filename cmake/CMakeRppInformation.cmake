@@ -1,6 +1,9 @@
 include("${CMAKE_CURRENT_LIST_DIR}/RppToolchain.cmake")
 rpp_validate_toolchain()
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Keep the compiler bound to the native rule available in the File API cache.
+# A normal CMake variable can shadow the user-facing cache entry.
+set(RPP_RULE_RUSTC "${RPP_RUSTC_EXECUTABLE}" CACHE INTERNAL "rustc bound to the native Rpp rule")
 set(CMAKE_Rpp_COMPILE_OBJECT "<CMAKE_Rpp_COMPILER> compile --rustc \"${RPP_RUSTC_EXECUTABLE}\" --depfile <DEP_FILE> <FLAGS> -o <OBJECT> <SOURCE>")
 set(CMAKE_Rpp_DEPFILE_FORMAT gcc)
 set(CMAKE_Rpp_DEPENDS_USE_COMPILER TRUE)

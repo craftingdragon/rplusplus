@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pub(crate) mod artifacts;
 mod references;
-mod sha256;
 pub(crate) mod snapshot;
 mod tree;
 
-use crate::{lex, preprocess as pp};
+use crate::{lex, preprocess as pp, sha256};
 use std::{
     env, fs,
     path::{Component, Path, PathBuf},

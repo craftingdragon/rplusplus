@@ -8,6 +8,8 @@ mod preprocess;
 mod preprocess_cli;
 #[cfg(test)]
 mod project_export;
+#[path = "preprocess_cli/sha256.rs"]
+mod sha256;
 mod snapshot_compile;
 use compile_args::{CompileArgs, expand_response_files, read_args, take};
 use std::{
@@ -398,14 +400,14 @@ fn execute_inner(args: Vec<String>, final_output: Option<&str>) -> Result<()> {
                 }
                 snapshot_compile::remove_if_present(Path::new(&output))?;
             }
-            if kind == "rlib" {
+            let Some(replay_kind) = compile_args::replay_kind(kind, entry) else {
                 if !objects.is_empty() {
                     return Err("rlib cannot contain C++ sources".into());
                 }
                 fs::copy(object, &output)?;
                 return Ok(());
-            }
-            let static_boundary = kind == "staticlib" || entry == "CXX";
+            };
+            let static_boundary = replay_kind == "staticlib";
             let destination = if kind == "bin" && static_boundary {
                 format!("{output}.rust.a")
             } else {
@@ -415,10 +417,7 @@ fn execute_inner(args: Vec<String>, final_output: Option<&str>) -> Result<()> {
             compiler.envs(environment.values());
             let mut compile = args.to_vec();
             compile.extend([
-                format!(
-                    "--crate-type={}",
-                    if static_boundary { "staticlib" } else { "bin" }
-                ),
+                format!("--crate-type={replay_kind}"),
                 "-o".into(),
                 destination.clone(),
             ]);

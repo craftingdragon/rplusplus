@@ -106,59 +106,67 @@ pub(super) fn parse(
 }
 
 fn rustc_externs(flags: &[String]) -> Result<Vec<Extern>> {
+    let mut externs = Vec::new();
+    for flag in rustc_flags(flags)? {
+        if let Flag::Long("extern", Some(value)) = flag {
+            let (name, path) = value
+                .split_once('=')
+                .map_or((value, None), |(name, path)| (name, Some(path)));
+            if !lex::scan_fragment(name, Edition::Rust2024).is_ok_and(|lexed| {
+                matches!(&lexed.tokens[..], [token] if token.kind == (Kind::Identifier { raw: false }))
+            }) || path == Some("") {
+                return Err(format!("unsupported --extern argument {value:?}").into());
+            }
+            externs.push(Extern {
+                name: name.into(),
+                path: path.map(PathBuf::from),
+            });
+        }
+    }
+    Ok(externs)
+}
+
+pub(super) enum Flag<'a> {
+    Long(&'a str, Option<&'a str>),
+    Short(char, Option<&'a str>),
+}
+
+// One syntax reader for graph edges and the semantic query allowlist. In
+// particular, neither consumer can mistake an operand for a separate flag.
+pub(super) fn rustc_flags(flags: &[String]) -> Result<Vec<Flag<'_>>> {
     if flags.iter().any(|arg| arg.starts_with('@')) {
         return Err("nested rustc response files are unsupported in project export".into());
     }
-    let mut externs = Vec::new();
+    let mut normalized = Vec::new();
     let mut args = flags.iter().map(String::as_str);
     while let Some(arg) = args.next() {
         if let Some(long) = arg.strip_prefix("--") {
             let (option, value) = long
                 .split_once('=')
                 .map_or((long, None), |(k, v)| (k, Some(v)));
-            match option {
-                "extern" => {
-                    let value = value
-                        .or_else(|| args.next())
-                        .ok_or("missing value for --extern")?;
-                    let (name, path) = value
-                        .split_once('=')
-                        .map_or((value, None), |(name, path)| (name, Some(path)));
-                    if !lex::scan_fragment(name, Edition::Rust2024).is_ok_and(|lexed| {
-                        matches!(&lexed.tokens[..], [token] if token.kind == (Kind::Identifier { raw: false }))
-                    }) || path == Some("") {
-                        return Err(format!("unsupported --extern argument {value:?}").into());
-                    }
-                    externs.push(Extern {
-                        name: name.into(),
-                        path: path.map(PathBuf::from),
-                    });
-                }
-                // Consume operands as rustc does. An argument to e.g.
-                // --remap-path-prefix can itself start with "--extern=".
-                "cfg" | "check-cfg" | "codegen" | "allow" | "warn" | "deny" | "forbid"
-                | "force-warn" | "cap-lints" | "error-format" | "json" | "color"
-                | "diagnostic-width" | "remap-path-prefix" | "out-dir" => {
+            let operand = match option {
+                "extern" | "cfg" | "check-cfg" | "codegen" | "allow" | "warn" | "deny"
+                | "forbid" | "force-warn" | "cap-lints" | "error-format" | "json" | "color"
+                | "diagnostic-width" | "remap-path-prefix" | "out-dir" => Some(
                     value
                         .or_else(|| args.next())
-                        .ok_or_else(|| format!("missing value for --{option}"))?;
-                }
-                "verbose" if value.is_none() => {}
+                        .ok_or_else(|| format!("missing value for --{option}"))?,
+                ),
+                "verbose" if value.is_none() => None,
                 "edition" => {
                     return Err("multiple Rust editions in the effective compiler arguments".into());
                 }
-                // A test harness, compiler query, or unrecognized option can
-                // change the compilation unit. Don't project it as a crate.
                 _ => {
                     return Err(
                         format!("unsupported rustc argument {arg:?} for project export").into(),
                     );
                 }
-            }
+            };
+            normalized.push(Flag::Long(option, operand));
         } else if let Some(short) = arg.strip_prefix('-').filter(|short| !short.is_empty()) {
             for (index, c) in short.char_indices() {
                 match c {
-                    'g' | 'O' | 'v' => {}
+                    'g' | 'O' | 'v' => normalized.push(Flag::Short(c, None)),
                     'C' | 'L' | 'l' | 'A' | 'W' | 'D' | 'F' => {
                         let value = if index + 1 == short.len() {
                             args.next()
@@ -176,6 +184,7 @@ fn rustc_externs(flags: &[String]) -> Result<Vec<Extern>> {
                                 "-L {value:?} may discover direct crates without --extern; use explicit --extern bindings and typed -L paths"
                             ).into());
                         }
+                        normalized.push(Flag::Short(c, Some(value)));
                         break;
                     }
                     _ => {
@@ -190,5 +199,5 @@ fn rustc_externs(flags: &[String]) -> Result<Vec<Extern>> {
             return Err(format!("unexpected rustc argument {arg:?} before the crate root").into());
         }
     }
-    Ok(externs)
+    Ok(normalized)
 }

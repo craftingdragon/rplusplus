@@ -2,12 +2,16 @@
 //! Builds an analysis graph from the native Rpp compilation units.
 mod arguments;
 mod codemodel;
+// The semantic entry point is consumed by the private probe until M3.
+#[cfg_attr(test, allow(dead_code))]
+mod semantics;
 #[cfg(test)]
 mod tests;
 
 use crate::{Result, compile_args::CompileArgs, json::write_string};
 use arguments::Extern;
 use codemodel::Unit;
+pub(crate) use semantics::SemanticRun;
 use std::{
     collections::{BTreeMap, VecDeque},
     fmt::Write as _,
@@ -39,7 +43,8 @@ pub(crate) struct Project {
 
 impl Project {
     pub(crate) fn read(build: &Path, configuration: &str) -> Result<Self> {
-        Self::from_units(codemodel::read_units(build, configuration)?)
+        Self::from_units(codemodel::Reply::open(build)?.units(configuration)?)
+            .map_err(|error| format!("CMake configuration {configuration}: {error}").into())
     }
 
     fn from_units(mut inputs: Vec<Unit>) -> Result<Self> {
@@ -146,7 +151,15 @@ impl Project {
     // M1 emits the structural schema only. Compiler cfg, environment and
     // sysroot information need their own fidelity gate before publication.
     pub(crate) fn json(&self) -> Result<String> {
-        let mut out = String::from("{\"crates\":[");
+        self.json_with(None)
+    }
+
+    pub(crate) fn json_with(&self, semantics: Option<&SemanticRun>) -> Result<String> {
+        let mut out = String::from("{");
+        if let Some(semantics) = semantics {
+            semantics.write_header(&mut out)?;
+        }
+        out.push_str("\"crates\":[");
         for (index, krate) in self.crates.iter().enumerate() {
             if index != 0 {
                 out.push(',');
@@ -173,7 +186,11 @@ impl Project {
                 write_string(&mut out, name);
                 out.push('}');
             }
-            out.push_str("]}");
+            out.push(']');
+            if let Some(semantics) = semantics {
+                semantics.write_crate(&mut out, index, unit)?;
+            }
+            out.push('}');
         }
         out.push_str("]}\n");
         Ok(out)

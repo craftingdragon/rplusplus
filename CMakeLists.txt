@@ -42,6 +42,8 @@ include(CTest)
 if(BUILD_TESTING)
   set(RPP_PROJECT_EXPORT_TEST_SOURCES
     src/project_export/mod.rs src/project_export/arguments.rs src/project_export/codemodel.rs
+    src/project_export/semantics/mod.rs src/project_export/semantics/cfg.rs
+    src/project_export/semantics/toolchain.rs
     src/project_export/tests.rs)
   add_custom_command(OUTPUT ${_rpp_test_outputs}
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/.rpp-bootstrap/tests"

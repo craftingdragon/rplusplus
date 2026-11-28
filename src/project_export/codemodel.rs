@@ -42,71 +42,117 @@ pub(crate) struct Unit {
     pub source_dir: PathBuf,
     pub cwd: PathBuf,
     pub root: PathBuf,
+    pub declared_rust_sources: Vec<PathBuf>,
     pub flags: Vec<String>,
     pub artifacts: Vec<PathBuf>,
 }
 
-pub(super) fn read_units(build: &Path, config: &str) -> Result<Vec<Unit>> {
-    let build = build.canonicalize()?;
-    let replies = build.join(".cmake/api/v1/reply");
-    let index = latest_index(&replies)?;
-    let index = read_json(&index)?;
-    let generator = Generator::parse(text(field(field(&index, "cmake")?, "generator")?, "name")?)?;
-    let mut codemodels = array(&index, "objects")?.iter().filter(|object| {
-        object.text("kind") == Some("codemodel")
-            && object.get("version").and_then(|v| v.number("major")) == Some(2)
-    });
-    let codemodel = codemodels
-        .next()
-        .ok_or("File API index has no codemodel v2 reply")?;
-    if codemodels.next().is_some() {
-        return Err("File API index has more than one codemodel v2 reply".into());
-    }
-    let codemodel = read_reply(&replies, codemodel)?;
-    if text(&codemodel, "kind")? != "codemodel"
-        || field(&codemodel, "version")?.number("major") != Some(2)
-    {
-        return Err("File API response is not a codemodel v2 object".into());
-    }
-    let paths = field(&codemodel, "paths")?;
-    let source = Path::new(text(paths, "source")?);
-    let recorded_build = Path::new(text(paths, "build")?);
-    if !source.is_absolute()
-        || !recorded_build.is_absolute()
-        || recorded_build.canonicalize()? != build
-    {
-        return Err("File API codemodel does not describe this build directory".into());
+pub(super) struct Reply {
+    build: PathBuf,
+    directory: PathBuf,
+    index: Value,
+}
+
+impl Reply {
+    pub(super) fn open(build: &Path) -> Result<Self> {
+        let build = build.canonicalize()?;
+        let directory = build.join(".cmake/api/v1/reply");
+        let index = read_json(&latest_index(&directory)?)?;
+        Ok(Self {
+            build,
+            directory,
+            index,
+        })
     }
 
-    let mut matching = Vec::new();
-    for candidate in array(&codemodel, "configurations")? {
-        if text(candidate, "name")? == config {
-            matching.push(candidate);
+    fn object(&self, kind: &str, major: usize) -> Result<Value> {
+        let mut objects = array(&self.index, "objects")?.iter().filter(|object| {
+            object.text("kind") == Some(kind)
+                && object.get("version").and_then(|v| v.number("major")) == Some(major)
+        });
+        let reference = objects.next().ok_or_else(|| format!(
+            "File API index has no {kind} v{major} reply; request {kind}-v{major} and configure again"
+        ))?;
+        if objects.next().is_some() {
+            return Err(format!("File API index has more than one {kind} v{major} reply").into());
         }
+        let object = read_reply(&self.directory, reference)?;
+        if text(&object, "kind")? != kind
+            || field(&object, "version")?.number("major") != Some(major)
+        {
+            return Err(format!("File API response is not a {kind} v{major} object").into());
+        }
+        Ok(object)
     }
-    let [configuration] = matching.as_slice() else {
-        return Err(format!("expected one File API configuration named {config:?}").into());
-    };
-    let mut ids = BTreeSet::new();
-    let mut units = Vec::new();
-    for target_ref in array(configuration, "targets")? {
-        let id = text(target_ref, "id")?;
-        let name = text(target_ref, "name")?;
-        if !ids.insert(id) {
-            return Err(format!("duplicate CMake target identity {id}").into());
-        }
-        let result = (|| {
-            let target = read_reply(&replies, target_ref)?;
-            if text(&target, "id")? != id || text(&target, "name")? != name {
-                return Err("File API target does not match its reference".into());
+
+    pub(super) fn compiler(&self) -> Result<(PathBuf, String)> {
+        let cache = self.object("cache", 2)?;
+        let entries = array(&cache, "entries")?;
+        let get = |name: &str| {
+            let mut found = entries
+                .iter()
+                .filter(|entry| entry.text("name") == Some(name));
+            let entry = found.next().ok_or_else(|| format!(
+                "missing {name} in File API cache; configure again with the matching installed Rpp modules"
+            ))?;
+            if found.next().is_some() || entry.text("type") != Some("INTERNAL") {
+                return Err(format!("invalid File API cache entry for {name}").into());
             }
-            read_target(&target, &generator, source, &build, id, name)
-        })();
-        if let Some(unit) = result.map_err(|e| format!("CMake target {name} ({id}): {e}"))? {
-            units.push(unit);
-        }
+            text(entry, "value")
+        };
+        Ok((
+            PathBuf::from(get("RPP_RULE_RUSTC")?),
+            get("RPP_TOOLCHAIN_HASH")?.into(),
+        ))
     }
-    Ok(units)
+
+    pub(super) fn units(&self, config: &str) -> Result<Vec<Unit>> {
+        let build = &self.build;
+        let generator = Generator::parse(text(
+            field(field(&self.index, "cmake")?, "generator")?,
+            "name",
+        )?)?;
+        let codemodel = self.object("codemodel", 2)?;
+        let paths = field(&codemodel, "paths")?;
+        let source = Path::new(text(paths, "source")?);
+        let recorded_build = Path::new(text(paths, "build")?);
+        if !source.is_absolute()
+            || !recorded_build.is_absolute()
+            || recorded_build.canonicalize()? != *build
+        {
+            return Err("File API codemodel does not describe this build directory".into());
+        }
+
+        let mut matching = Vec::new();
+        for candidate in array(&codemodel, "configurations")? {
+            if text(candidate, "name")? == config {
+                matching.push(candidate);
+            }
+        }
+        let [configuration] = matching.as_slice() else {
+            return Err(format!("expected one File API configuration named {config:?}").into());
+        };
+        let mut ids = BTreeSet::new();
+        let mut units = Vec::new();
+        for target_ref in array(configuration, "targets")? {
+            let id = text(target_ref, "id")?;
+            let name = text(target_ref, "name")?;
+            if !ids.insert(id) {
+                return Err(format!("duplicate CMake target identity {id}").into());
+            }
+            let result = (|| {
+                let target = read_reply(&self.directory, target_ref)?;
+                if text(&target, "id")? != id || text(&target, "name")? != name {
+                    return Err("File API target does not match its reference".into());
+                }
+                read_target(&target, &generator, source, build, id, name)
+            })();
+            if let Some(unit) = result.map_err(|e| format!("CMake target {name} ({id}): {e}"))? {
+                units.push(unit);
+            }
+        }
+        Ok(units)
+    }
 }
 
 fn read_target(
@@ -150,12 +196,20 @@ fn read_target(
     for artifact in optional_array(target, "artifacts")? {
         artifacts.push(build.join(text(artifact, "path")?));
     }
+    let mut declared_rust_sources = Vec::new();
+    for declared in sources {
+        let path = source.join(text(declared, "path")?);
+        if path.extension().is_some_and(|ext| ext == "rs") {
+            declared_rust_sources.push(path);
+        }
+    }
     Ok(Some(Unit {
         id: id.into(),
         target: name.into(),
         source_dir: source.join(text(paths, "source")?),
         cwd,
         root,
+        declared_rust_sources,
         flags,
         artifacts,
     }))
