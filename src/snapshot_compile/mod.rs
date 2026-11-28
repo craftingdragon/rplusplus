@@ -137,7 +137,7 @@ impl Snapshot {
 
     pub(crate) fn run(
         &self,
-        rustc: &str,
+        compiler: &mut Command,
         mut args: Vec<String>,
         destination: &str,
         dep: &Path,
@@ -199,10 +199,7 @@ impl Snapshot {
         // A successful compiler must produce new dep-info for this invocation.
         remove_if_present(dep)?;
         remove_if_present(Path::new(destination))?;
-        let result = Command::new(rustc)
-            .args(&args)
-            .stdout(Stdio::inherit())
-            .output()?;
+        let result = compiler.args(&args).stdout(Stdio::inherit()).output()?;
         let raw = matches!(mode, diagnostics::Presentation::Json);
         let mut libs = diagnostics::report(
             &result.stderr,

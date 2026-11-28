@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod compile_args;
+mod compile_record;
 mod json;
 #[allow(dead_code)]
 mod lex;
@@ -24,7 +25,10 @@ impl std::fmt::Display for ToolFailure {
 impl std::error::Error for ToolFailure {}
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn run(tool: &str, args: &[String]) -> Result<()> {
-    let status = Command::new(tool).args(args).status()?;
+    run_command(Command::new(tool).args(args))
+}
+fn run_command(command: &mut Command) -> Result<()> {
+    let status = command.status()?;
     if !status.success() {
         return Err(Box::new(ToolFailure(status.code().unwrap_or(1), false)));
     }
@@ -88,6 +92,16 @@ fn embedded_named(path: &Path, name: &[u8]) -> Result<Option<Vec<String>>> {
         }
         let member = bytes.get(offset..end).ok_or("truncated rlib")?;
         if header.starts_with(name) {
+            if name == b"rpp-args/"
+                && member.split(|b| *b == 0).next() == Some(compile_record::ENV_RECORD.as_bytes())
+            {
+                if member.len() > compile_record::MAX_RECORD_BYTES {
+                    return Err("rpp-record-v3 exceeds the maximum record size".into());
+                }
+                if size % 2 != 0 && bytes.get(end) != Some(&b'\n') {
+                    return Err("missing rpp-record-v3 archive padding".into());
+                }
+            }
             return Ok(Some(
                 member
                     .split(|b| *b == 0)
@@ -218,6 +232,8 @@ fn execute_inner(args: Vec<String>, final_output: Option<&str>) -> Result<()> {
             snapshot_dir,
             original_entry,
             name,
+            environment,
+            environment_files,
             passthrough: mut args,
         } = CompileArgs::parse(args)?;
         let snapshot = snapshot_dir
@@ -249,28 +265,31 @@ fn execute_inner(args: Vec<String>, final_output: Option<&str>) -> Result<()> {
             compile.push(format!("--emit=link,dep-info={dep}"));
         }
         compile.extend(["-o".into(), output.clone()]);
-        if let Some(snapshot) = snapshot {
+        let mut compiler = Command::new(&rustc);
+        compiler.envs(environment.values());
+        if let Some(snapshot) = &snapshot {
             let final_output = final_output.ok_or("missing final compile output")?;
             snapshot.outside(final_output)?;
             snapshot.outside(
                 dep.strip_suffix(".rpp-stage")
                     .ok_or("missing staged depfile")?,
             )?;
-            let report = snapshot.run(&rustc, compile, &output, Path::new(&dep), false)?;
+            let mut report =
+                snapshot.run(&mut compiler, compile, &output, Path::new(&dep), false)?;
+            report.files.extend(environment_files);
             report.publish_rule(Path::new(&dep), final_output, &env::current_dir()?)?;
-            let mut record = snapshot.record(kind, entry)?;
-            record.extend(saved);
+            let record = compile_record::write(kind, entry, Some(snapshot), saved, &environment)?;
             return embed(Path::new(&output), &record);
         }
-        run(&rustc, &compile)?;
+        run_command(compiler.args(&compile))?;
         // rustc escapes spaces but leaves literal # and $ in file names.
         // Escape those for the generator's Make-style depfile parser.
         let raw = fs::read_to_string(&dep)?;
         let mut deptext = String::with_capacity(raw.len());
         for line in raw.split_inclusive('\n') {
-            if line.starts_with("# env-dep:") {
-                deptext.push_str(line);
-            } else {
+            // Make's CMake depfile reader rejects rustc's environment records.
+            // Declared environment inputs are tracked as file prerequisites.
+            if !line.starts_with("# env-dep:") {
                 deptext.push_str(&line.replace('#', "\\#").replace('$', "$$"));
             }
         }
@@ -280,7 +299,11 @@ fn execute_inner(args: Vec<String>, final_output: Option<&str>) -> Result<()> {
                 .replace('#', "\\#")
                 .replace('$', "$$")
         };
-        let mut dependencies = Vec::new();
+        let cwd = env::current_dir()?;
+        let mut dependencies: Vec<_> = environment_files
+            .iter()
+            .map(|path| escape(&path.strip_prefix(&cwd).unwrap_or(path).to_string_lossy()))
+            .collect();
         let mut externs: Vec<String> = saved
             .iter()
             .filter_map(|a| a.strip_prefix("--extern=").map(String::from))
@@ -295,7 +318,7 @@ fn execute_inner(args: Vec<String>, final_output: Option<&str>) -> Result<()> {
                 if let Some((_, path)) = item.split_once('=') {
                     dependencies.push(escape(
                         &Path::new(path)
-                            .strip_prefix(env::current_dir()?)
+                            .strip_prefix(&cwd)
                             .unwrap_or(Path::new(path))
                             .to_string_lossy(),
                     ));
@@ -304,9 +327,8 @@ fn execute_inner(args: Vec<String>, final_output: Option<&str>) -> Result<()> {
         }
         deptext = deptext.replacen('\n', &format!(" {}\n", dependencies.join(" ")), 1);
         fs::write(&dep, deptext)?;
-        let mut data = vec!["rpp-record-v1".into(), kind, entry];
-        data.extend(saved);
-        embed(Path::new(&output), &data)?;
+        let record = compile_record::write(kind, entry, None, saved, &environment)?;
+        embed(Path::new(&output), &record)?;
     } else if op == "link" {
         let archive = if let Some(i) = args.iter().position(|a| a == "--rpp-archive") {
             args.remove(i);
@@ -362,14 +384,13 @@ fn execute_inner(args: Vec<String>, final_output: Option<&str>) -> Result<()> {
         }
         if let Some(object) = records.first() {
             let data = embedded(Path::new(object))?;
-            let (snapshot, first_arg) = match data.first().map(String::as_str) {
-                Some("rpp-record-v1") if data.len() >= 4 => (None, 3),
-                Some(snapshot_compile::RECORD) if data.len() >= 7 => (
-                    Some(snapshot_compile::Snapshot::from_record(&data[3..6])?),
-                    6,
-                ),
-                _ => return Err("invalid compile record".into()),
-            };
+            let compile_record::CompileRecord {
+                kind,
+                entry,
+                snapshot,
+                environment,
+                args,
+            } = compile_record::CompileRecord::read(&data)?;
             if let Some(snapshot) = &snapshot {
                 snapshot.outside(&output)?;
                 if let Some(path) = final_output {
@@ -377,8 +398,6 @@ fn execute_inner(args: Vec<String>, final_output: Option<&str>) -> Result<()> {
                 }
                 snapshot_compile::remove_if_present(Path::new(&output))?;
             }
-            let kind = &data[1];
-            let entry = &data[2];
             if kind == "rlib" {
                 if !objects.is_empty() {
                     return Err("rlib cannot contain C++ sources".into());
@@ -392,7 +411,9 @@ fn execute_inner(args: Vec<String>, final_output: Option<&str>) -> Result<()> {
             } else {
                 output.clone()
             };
-            let mut compile = data[first_arg..].to_vec();
+            let mut compiler = Command::new(&rustc);
+            compiler.envs(environment.values());
+            let mut compile = args.to_vec();
             compile.extend([
                 format!(
                     "--crate-type={}",
@@ -409,16 +430,13 @@ fn execute_inner(args: Vec<String>, final_output: Option<&str>) -> Result<()> {
                 if let Some(snapshot) = &snapshot {
                     runtime.extend(snapshot_final(
                         snapshot,
-                        &rustc,
+                        &mut compiler,
                         compile,
                         &destination,
                         true,
                     )?);
                 } else {
-                    let result = Command::new(&rustc)
-                        .args(&compile)
-                        .stdout(Stdio::inherit())
-                        .output()?;
+                    let result = compiler.args(&compile).stdout(Stdio::inherit()).output()?;
                     let stderr = String::from_utf8_lossy(&result.stderr);
                     for line in stderr.lines() {
                         if let Some((_, libs)) = line.split_once("native-static-libs:") {
@@ -458,10 +476,10 @@ fn execute_inner(args: Vec<String>, final_output: Option<&str>) -> Result<()> {
                     compile.push(format!("-Clink-arg={arg}"));
                 }
                 if let Some(snapshot) = &snapshot {
-                    snapshot_final(snapshot, &rustc, compile, &destination, false)?;
+                    snapshot_final(snapshot, &mut compiler, compile, &destination, false)?;
                     return Ok(());
                 }
-                return run(&rustc, &compile);
+                return run_command(compiler.args(&compile));
             }
         }
         if archive && records.is_empty() {
@@ -488,7 +506,7 @@ fn execute_inner(args: Vec<String>, final_output: Option<&str>) -> Result<()> {
 
 fn snapshot_final(
     snapshot: &snapshot_compile::Snapshot,
-    rustc: &str,
+    compiler: &mut Command,
     args: Vec<String>,
     destination: &str,
     native: bool,
@@ -497,7 +515,7 @@ fn snapshot_final(
     // Validate destinations before cleanup so no path inside a snapshot is
     // touched when a caller supplies an invalid output location.
     snapshot.outside(snapshot_compile::utf8(&dep)?)?;
-    let result = snapshot.run(rustc, args, destination, &dep, native);
+    let result = snapshot.run(compiler, args, destination, &dep, native);
     let _ = fs::remove_file(dep);
     Ok(result?.runtime)
 }

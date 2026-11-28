@@ -90,7 +90,7 @@ pub(super) fn parse(
     take(&mut args, "--rustc")?;
     take(&mut args, "--cxx")?;
     take(&mut args, "-o")?;
-    let compile = CompileArgs::parse(args)?;
+    let compile = CompileArgs::parse_at(args, cwd)?;
     let (input, flags) = compile
         .passthrough
         .split_last()

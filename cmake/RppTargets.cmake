@@ -121,6 +121,26 @@ function(_rpp_targets dir)
     endif()
     set_property(SOURCE "${root}" DIRECTORY "${dir}" APPEND PROPERTY COMPILE_OPTIONS
       --name "${v_NAME}" --kind "${v_TYPE}" --entry "${entry}" --edition "${v_EDITION}")
+    get_property(rustc_env TARGET "${t}" PROPERTY RPP_RUSTC_ENV)
+    if(NOT "${rustc_env}" STREQUAL "")
+      # Keep the evaluated CMake list intact through generation. Passing its
+      # entries through COMPILE_OPTIONS would split genex-produced semicolons.
+      get_target_property(binary "${t}" BINARY_DIR)
+      set(env_file "${binary}/CMakeFiles/${t}.dir/rpp-env-$<CONFIG>.txt")
+      file(GENERATE OUTPUT "${env_file}" CONTENT
+        "rpp-rustc-env-v1\n$<TARGET_GENEX_EVAL:${t},$<TARGET_PROPERTY:${t},RPP_RUSTC_ENV>>"
+        TARGET "${t}")
+      set_property(SOURCE "${root}" DIRECTORY "${dir}" APPEND PROPERTY COMPILE_OPTIONS
+        "--rpp-env-file=${env_file}")
+      # OBJECT_DEPENDS does not evaluate generator expressions. Make can
+      # reset its consolidated depfile data on reconfigure, so give the
+      # single-config rule a concrete prerequisite too.
+      get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+      if(NOT multi_config)
+        set_property(SOURCE "${root}" DIRECTORY "${dir}" APPEND PROPERTY OBJECT_DEPENDS
+          "${binary}/CMakeFiles/${t}.dir/rpp-env-${CMAKE_BUILD_TYPE}.txt")
+      endif()
+    endif()
     _rpp_search("${t}" "" search)
     set_property(SOURCE "${root}" DIRECTORY "${dir}" APPEND PROPERTY COMPILE_OPTIONS ${search})
     set(names)

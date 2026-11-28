@@ -53,7 +53,6 @@ pub(super) fn externs(args: &[String], cwd: &Path) -> BTreeSet<PathBuf> {
 pub(crate) struct Report {
     pub files: BTreeSet<PathBuf>,
     pub runtime: Vec<String>,
-    comments: Vec<String>,
 }
 
 pub(super) fn audit(
@@ -68,7 +67,6 @@ pub(super) fn audit(
     let mut seen = BTreeSet::new();
     let mut canonical_set = None;
     let mut phony = BTreeSet::new();
-    let mut comments = Vec::new();
     for line in fs::read_to_string(depfile)?.lines() {
         if line.is_empty() {
             continue;
@@ -77,7 +75,7 @@ pub(super) fn audit(
             if comment.is_empty() || comment.contains(['\r', '\0']) {
                 return Err("malformed rustc environment dependency".into());
             }
-            comments.push(line.to_owned());
+            // These are rustc metadata, not GCC depfile rules.
             continue;
         }
         let mut matched = false;
@@ -145,7 +143,6 @@ pub(super) fn audit(
     }
     Ok(Report {
         files,
-        comments,
         runtime: Vec::new(),
     })
 }
@@ -161,10 +158,6 @@ impl Report {
             artifacts::make_path(&mut text, cwd, &file, false)?;
         }
         text.push('\n');
-        for line in self.comments {
-            text.push_str(&line);
-            text.push('\n');
-        }
         fs::write(path, text)?;
         Ok(())
     }

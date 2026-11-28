@@ -65,7 +65,16 @@ fn run() -> Result<()> {
         write_args(&mut out, &unit.input.flags);
         out.push_str(",\"passthrough\":");
         write_args(&mut out, &unit.compile.passthrough);
-        out.push('}');
+        out.push_str(",\"declared_env\":{");
+        for (index, (key, value)) in unit.compile.environment.values().iter().enumerate() {
+            if index != 0 {
+                out.push(',');
+            }
+            write_string(&mut out, key);
+            out.push(':');
+            write_string(&mut out, value);
+        }
+        out.push_str("}}");
     }
     out.push_str("],\"excluded\":{");
     for (index, exclusion) in project.exclusions.iter().enumerate() {

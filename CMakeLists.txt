@@ -11,7 +11,7 @@ find_program(RPP_RUSTC_EXECUTABLE NAMES rustc REQUIRED)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/RppToolchain.cmake")
 rpp_validate_toolchain()
 set(RPP_DRIVER "${CMAKE_CURRENT_BINARY_DIR}/bin/rpp")
-set(RPP_DRIVER_SOURCES src/main.rs src/compile_args.rs src/lex/mod.rs src/lex/scanner.rs src/lex/unicode.rs
+set(RPP_DRIVER_SOURCES src/main.rs src/compile_args.rs src/compile_record.rs src/lex/mod.rs src/lex/scanner.rs src/lex/unicode.rs
   src/preprocess_cli/mod.rs src/preprocess_cli/artifacts.rs
   src/preprocess_cli/tree.rs src/preprocess_cli/snapshot.rs src/preprocess_cli/sha256.rs src/preprocess_cli/references.rs
   src/snapshot_compile/mod.rs src/snapshot_compile/depfile.rs src/snapshot_compile/diagnostics.rs src/json.rs
