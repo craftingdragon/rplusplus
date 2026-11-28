@@ -34,27 +34,35 @@ Enable **LSP Client** under **Settings → Configure Kate → Plugins** and
 open **LSP Client → User Server Settings**. Merge the entries below into
 your user settings and replace the absolute paths. Use Kate's project
 workspace or open the example directory. The explicit server root keeps
-the server in the example for a project without Cargo manifests. The
-`cpp` entry uses Kate's built-in clangd configuration name.
+the server in the example for a project without Cargo manifests. Kate's
+`cpp` mode inherits the `c` configuration, so override clangd under `c`.
 [KDE Kate LSP settings](https://github.com/KDE/kate/blob/master/addons/lspclient/settings.json)
 
 ```json
 {
   "servers": {
     "rust": {
-      "root": "/path/to/examples/ide",
-      "command": ["/path/to/standalone/rust-analyzer"],
-      "initializationOptions": {
-        "linkedProjects": ["/path/to/examples/ide/build/Debug/rust-project.json"],
-        "cargo": { "cfgs": [] },
-        "cfg": { "setTest": false },
-        "checkOnSave": false,
-        "procMacro": { "enable": false }
+      "servers": {
+        "rust-analyzer": {
+          "root": "/path/to/examples/ide",
+          "command": ["/path/to/standalone/rust-analyzer"],
+          "initializationOptions": {
+            "linkedProjects": ["/path/to/examples/ide/build/Debug/rust-project.json"],
+            "cargo": { "cfgs": [] },
+            "cfg": { "setTest": false },
+            "checkOnSave": false,
+            "procMacro": { "enable": false }
+          }
+        }
       }
     },
-    "cpp": {
-      "root": "/path/to/examples/ide",
-      "command": ["clangd", "--compile-commands-dir=/path/to/examples/ide/build/Debug"]
+    "c": {
+      "servers": {
+        "clangd": {
+          "root": "/path/to/examples/ide",
+          "command": ["clangd", "--compile-commands-dir=/path/to/examples/ide/build/Debug"]
+        }
+      }
     }
   }
 }
