@@ -1,61 +1,90 @@
 # R++
 
-Rust, just better. A Cargo-free Rust toolchain built around upstream `rustc` and native CMake integration.
+Rust, just better. R++ brings Rust to native CMake targets with upstream
+`rustc`. Builds require neither Cargo nor rustup.
+
+## What's new in v0.3.0
+
+- Export `rust-project.json` for rust-analyzer before compiling project
+  targets. Mixed projects can also export `compile_commands.json` for clangd.
+- Use configuration-specific Rust crate graphs and compiler cfg values in the
+  editor. Install matching Rust standard library sources for stdlib navigation.
+- Set public build inputs with `RPP_RUSTC_ENV`. Rpp applies these values
+  during compilation and replay and includes them in the Rust project export.
+
+[Release notes](docs/release-0.3.0.md) · [Editor setup](docs/editor-setup.md) ·
+[Compiler environments](docs/rustc-environment.md)
+
+## Build and install
+
+The validated platform is Linux with CMake 3.25 or later, stable Rust 1.85 or
+later, and Ninja, Unix Makefiles, or Ninja Multi-Config. Mixed projects use a
+native C++ compiler and archiver. Python is used by the regression suite.
+
+```sh
+rustc_path=/absolute/path/to/stable/rustc
+prefix="$HOME/.local"
+
+cmake -S . -B build -G Ninja -DBUILD_TESTING=OFF \
+  -DRPP_RUSTC_EXECUTABLE="$rustc_path"
+cmake --build build
+cmake --install build --prefix "$prefix"
+```
+
+### Try a mixed C++/Rust project
+
+The [sensor example](examples/ide) uses a C++ executable and local Rust
+libraries with an explicit dependency chain. CMake writes the C++ compilation
+database and the Rpp wrapper exports the Rust project. The wrapper also
+handles first-run File API preparation on CMake 3.25 and 3.26.
+
+```sh
+"$prefix/bin/rpp" rust-project --build-dir build-ide --configure -- \
+  cmake -S examples/ide -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DRplusplus_DIR="$prefix/share/rplusplus/cmake" \
+  -DRPP_RUSTC_EXECUTABLE="$rustc_path" \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build-ide
+ctest --test-dir build-ide --output-on-failure
+```
+
+Point clangd at `build-ide/compile_commands.json` and rust-analyzer at
+`build-ide/rust-project.json`. After reconfiguring, run
+`"$prefix/bin/rpp" rust-project --build-dir build-ide` to refresh.
+For a regular CMake configure, enable `RPP_EXPORT_RUST_PROJECT` and build the
+`rpp-rust-project` target. On CMake 3.25 and 3.26, run the first opt-in
+configure twice if you did not use the wrapper. The Rust export is off by
+default. With Ninja Multi-Config, select a manifest such as
+`build-ide/Debug/rust-project.json`.
+[Export workflows and limitations](docs/rust-project.md)
 
 ## Why CMake uses `Rpp`
 
-R++ is the project name; **`Rpp` is the public CMake language identifier**:
+R++ is the project name. **`Rpp` is the public CMake language identifier.**
 
 ```cmake
-list(PREPEND CMAKE_MODULE_PATH "${RPLUSPLUS_MODULE_DIR}")
+find_package(Rplusplus CONFIG REQUIRED)
 project(MyApp LANGUAGES CXX Rpp)
 ```
 
-CMake embeds language identifiers in generated Ninja rule names. Literal `R++` produces names such as `R++_COMPILER__...`, which Ninja rejects because `+` is invalid in a rule identifier. `Rpp` works with unmodified CMake and Ninja. No upstream patch or generated-file rewriting is required. See [the compatibility investigation](docs/cmake-compatibility.md).
+CMake embeds language identifiers in generated Ninja rule names. Literal
+`R++` produces names such as `R++_COMPILER__...`, which Ninja rejects
+because `+` is invalid in a rule identifier. `Rpp` works with unmodified
+CMake and Ninja. [Compatibility investigation](docs/cmake-compatibility.md)
 
-## Experimental v0.3.0 candidate
+## More examples
 
-The `rpp` driver bootstraps with CMake and stable `rustc`, using only Rust's standard library. Native targets support `rlib` dependencies, `staticlib` C++ boundaries, and Rust or C++ executable entry points. No Cargo or network fetching is used.
+- [Native targets and linking](docs/driver.md) covers local `rlib`
+  dependencies, `staticlib` C++ boundaries, and Rust or C++ entry points.
+  [Multicrate example](examples/multicrate)
+- [Rust-aware preprocessing](docs/preprocessing.md) covers standalone files,
+  declared crate trees, and native CMake targets with `RPP_PREPROCESS ON`.
+- The [Qt Notes example](examples/qt-notes) uses system Qt 6 Widgets and
+  SQLite. [Qt Notes instructions](docs/preprocessing.md#qt-notes-example-v02-m7)
 
-See [driver and target usage](docs/driver.md) and the `examples/multicrate` diamond graph.
-Opt-in Rust-aware preprocessing supports standalone files and declared Rust
-source trees. Native CMake targets enable it with `RPP_PREPROCESS ON`.
-See the [preprocessing guide](docs/preprocessing.md) for directives, CMake
-properties, examples and input limits.
-```sh
-cmake -S . -B build -G Ninja \
-  -DRPP_RUSTC_EXECUTABLE=/absolute/path/to/stable/rustc
-cmake --build build
-cmake --install build --prefix /tmp/rplusplus-install
-cmake -S examples/native -B build-example -G Ninja \
-  -DRPLUSPLUS_MODULE_DIR=/tmp/rplusplus-install/share/rplusplus/cmake \
-  -DRPP_RUSTC_EXECUTABLE=/absolute/path/to/stable/rustc
-cmake --build build-example
-./build-example/MyApp
-RPP_TEST_RUSTC=/absolute/path/to/stable/rustc python3 tests/generators.py
-```
-
-Bootstrap requires CMake 3.25 or later, stable Rust 1.85 or later and a
-supported generator. Native mixed projects also use a C++ compiler and an
-archiver. Python 3 is used by the regression suite. The optional Qt Notes
-example uses system Qt 6 Widgets and SQLite. The build is Cargo-free and
-offline. See the [release validation procedure](docs/release-v0.3-procedure.md)
-for the exact candidate tool inventory and [Qt Notes instructions](docs/preprocessing.md#qt-notes-example-v02-m7)
-for the optional SQLite-backed count.
-
-The opt-in [rust-analyzer project export](docs/rust-project.md) gives
-editors a Cargo-free project model from the same CMake configuration.
-See the [mixed C++/Rust sensor example](examples/ide),
-[editor setup](docs/editor-setup.md) and
-[explicit compiler environments](docs/rustc-environment.md).
-
-## Direction
-
-Build the driver itself through CMake and rustc; preserve upstream Rust safety checking; support optional Rust-aware C-style preprocessing, explicit local dependencies, system libraries, and audited C ABI bridges. Keep interop and compiler backends separate for future CXX and deeper C++ integration. Linux comes first, with portable process, path, and platform-policy layers.
+[Release validation procedure](docs/release-v0.3-procedure.md)
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
-Unicode identifier property data retains the notices in [LICENSES](LICENSES).
-
-[v0.3.0 candidate notes](docs/release-0.3.0.md) · [Release procedure](docs/release-v0.3-procedure.md)
+GPL-3.0-or-later. See [LICENSE](LICENSE). Unicode identifier property data
+retains the notices in [LICENSES](LICENSES).
